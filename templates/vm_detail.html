@@ -1,0 +1,126 @@
+{% extends 'base.html' %}
+{% block title %}جزئیات {{ vm.name }}{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-8">
+        <div class="card mb-4">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-desktop me-2"></i>{{ vm.name }}</h5>
+                <div>
+                    {% if vm.power == 'poweredOn' %}
+                        <span class="badge badge-powered-on">روشن</span>
+                    {% else %}
+                        <span class="badge badge-powered-off">خاموش</span>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="row">
+                    <div class="col-md-6">
+                        <h6 class="text-muted">اطلاعات پایه</h6>
+                        <ul class="list-unstyled">
+                            <li class="mb-2"><strong>سیستم عامل:</strong> {{ vm.guest_full_name }}</li>
+                            <li class="mb-2"><strong>IP:</strong> {{ vm.ip }}</li>
+                            <li class="mb-2"><strong>Hostname:</strong> {{ vm.host_name }}</li>
+                            <li class="mb-2"><strong>VMware Tools:</strong> {{ vm.tools_status }}</li>
+                        </ul>
+                    </div>
+                    <div class="col-md-6">
+                        <h6 class="text-muted">منابع</h6>
+                        <ul class="list-unstyled">
+                            <li class="mb-2"><strong>CPU:</strong> {{ vm.cpu_count }} هسته</li>
+                            <li class="mb-2"><strong>حافظه:</strong> {{ vm.memory_mb }} MB</li>
+                            <li class="mb-2"><strong>مصرف CPU:</strong> {{ vm.cpu_usage or 0 }} MHz</li>
+                            <li class="mb-2"><strong>مصرف RAM:</strong> {{ vm.memory_usage or 0 }} MB</li>
+                        </ul>
+                    </div>
+                </div>
+                
+                <hr>
+                
+                <h6>دیسک‌ها</h6>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>نام</th>
+                                <th>ظرفیت</th>
+                                <th>نوع</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for disk in vm.disks %}
+                            <tr>
+                                <td>{{ disk.label }}</td>
+                                <td>{{ disk.capacity_gb }} GB</td>
+                                <td>{{ 'Thin' if disk.thin else 'Thick' }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                
+                <h6>شبکه‌ها</h6>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>نام</th>
+                                <th>MAC</th>
+                                <th>شبکه</th>
+                                <th>وضعیت</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for net in vm.networks %}
+                            <tr>
+                                <td>{{ net.name }}</td>
+                                <td>{{ net.mac }}</td>
+                                <td>{{ net.network }}</td>
+                                <td>
+                                    {% if net.connected %}
+                                        <span class="badge bg-success">متصل</span>
+                                    {% else %}
+                                        <span class="badge bg-danger">قطع</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-md-4">
+        <div class="sidebar">
+            <h5 class="sidebar-title">عملیات</h5>
+            <div class="d-grid gap-2">
+                {% if vm.power == 'poweredOn' %}
+                    <a href="{{ url_for('power_action', name=vm.name, action='off') }}" class="btn btn-warning">
+                        <i class="fas fa-power-off me-2"></i>خاموش کردن
+                    </a>
+                    <a href="{{ url_for('power_action', name=vm.name, action='reset') }}" class="btn btn-info">
+                        <i class="fas fa-redo me-2"></i>ریست
+                    </a>
+                    <a href="{{ url_for('power_action', name=vm.name, action='shutdown') }}" class="btn btn-secondary">
+                        <i class="fas fa-shutdown me-2"></i>خاموشی نرم
+                    </a>
+                {% else %}
+                    <a href="{{ url_for('power_action', name=vm.name, action='on') }}" class="btn btn-success">
+                        <i class="fas fa-play me-2"></i>روشن کردن
+                    </a>
+                {% endif %}
+                <a href="{{ url_for('edit_vm', name=vm.name) }}" class="btn btn-primary">
+                    <i class="fas fa-edit me-2"></i>ویرایش
+                </a>
+                <button onclick="deleteVM('{{ vm.name }}')" class="btn btn-danger">
+                    <i class="fas fa-trash me-2"></i>حذف
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

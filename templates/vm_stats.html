@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}آمار VM{% endblock %}
+{% block content %}
+<h2>آمار {{ stats.name }}</h2>
+<ul class="list-group">
+    <li class="list-group-item">وضعیت: {{ stats.power }}</li>
+    <li class="list-group-item">CPU: {{ stats.cpu_count }} هسته</li>
+    <li class="list-group-item">RAM: {{ stats.memory_mb }} MB</li>
+    <li class="list-group-item">IP: {{ stats.ip }}</li>
+    <li class="list-group-item">CPU Usage: {{ stats.overall_cpu_usage }} MHz</li>
+    <li class="list-group-item">Guest Memory Usage: {{ stats.guest_memory_usage }} MB</li>
+    <li class="list-group-item">Host Memory Usage: {{ stats.host_memory_usage }} MB</li>
+    <li class="list-group-item">Uptime: {{ stats.uptime_seconds }} ثانیه</li>
+</ul>
+{% endblock %}

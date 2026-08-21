@@ -1,0 +1,264 @@
+{% extends 'base.html' %}
+{% block title %}داشبورد ESXi{% endblock %}
+
+{% block content %}
+<!-- آمار کلی -->
+<div class="row mb-4">
+    <div class="col-md-3 col-sm-6 mb-3">
+        <div class="stat-card text-center">
+            <div class="stat-icon bg-primary mx-auto mb-3">
+                <i class="fas fa-server"></i>
+            </div>
+            <div class="stat-value">{{ total_vms }}</div>
+            <div class="stat-label">تعداد ماشین‌های مجازی</div>
+        </div>
+    </div>
+    <div class="col-md-3 col-sm-6 mb-3">
+        <div class="stat-card text-center">
+            <div class="stat-icon bg-success mx-auto mb-3">
+                <i class="fas fa-power-off"></i>
+            </div>
+            <div class="stat-value">{{ powered_on }}</div>
+            <div class="stat-label">روشن</div>
+        </div>
+    </div>
+    <div class="col-md-3 col-sm-6 mb-3">
+        <div class="stat-card text-center">
+            <div class="stat-icon bg-danger mx-auto mb-3">
+                <i class="fas fa-stop-circle"></i>
+            </div>
+            <div class="stat-value">{{ powered_off }}</div>
+            <div class="stat-label">خاموش</div>
+        </div>
+    </div>
+    <div class="col-md-3 col-sm-6 mb-3">
+        <div class="stat-card text-center">
+            <div class="stat-icon bg-warning mx-auto mb-3">
+                <i class="fas fa-microchip"></i>
+            </div>
+            <div class="stat-value">{{ total_cpu }} MHz</div>
+            <div class="stat-label">مصرف CPU</div>
+        </div>
+    </div>
+</div>
+
+<!-- اطلاعات هاست -->
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0"><i class="fas fa-server me-2"></i>اطلاعات هاست</h5>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>نام</th>
+                                <th>وضعیت</th>
+                                <th>CPU</th>
+                                <th>حافظه</th>
+                                <th>Uptime</th>
+                                <th>Datastore ها</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for host in hosts %}
+                            <tr>
+                                <td><i class="fas fa-server me-2 text-primary"></i>{{ host.name }}</td>
+                                <td>
+                                    {% if host.status == 'connected' %}
+                                        <span class="badge badge-powered-on">متصل</span>
+                                    {% else %}
+                                        <span class="badge badge-powered-off">قطع</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="d-flex align-items-center">
+                                        <span class="me-2">{{ host.cpu_usage }} MHz</span>
+                                        <div class="progress flex-grow-1" style="width: 100px;">
+                                            <div class="progress-bar bg-primary" style="width: {{ (host.cpu_usage / (host.cpu_cores * host.cpu_mhz) * 100) if host.cpu_cores > 0 else 0 }}%"></div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="d-flex align-items-center">
+                                        <span class="me-2">{{ host.memory_usage }} GB / {{ host.memory_total }} GB</span>
+                                        <div class="progress flex-grow-1" style="width: 100px;">
+                                            <div class="progress-bar bg-success" style="width: {{ (host.memory_usage / host.memory_total * 100) if host.memory_total > 0 else 0 }}%"></div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>{{ (host.uptime / 86400)|round(1) }} روز</td>
+                                <td>{{ host.datastores|length }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- لیست ماشین‌های مجازی -->
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="fas fa-desktop me-2"></i>ماشین‌های مجازی</h5>
+                <a href="{{ url_for('create_vm') }}" class="btn btn-primary btn-sm">
+                    <i class="fas fa-plus me-1"></i>ساخت VM جدید
+                </a>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-hover" id="vmTable">
+                        <thead>
+                            <tr>
+                                <th>نام</th>
+                                <th>وضعیت</th>
+                                <th>CPU</th>
+                                <th>حافظه</th>
+                                <th>IP</th>
+                                <th>مصرف CPU</th>
+                                <th>مصرف RAM</th>
+                                <th>عملیات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for vm in vms %}
+                            <tr>
+                                <td>
+                                    <a href="{{ url_for('vm_detail', name=vm.name) }}" class="text-decoration-none">
+                                        <i class="fas fa-desktop me-2 text-primary"></i>{{ vm.name }}
+                                    </a>
+                                </td>
+                                <td>
+                                    {% if vm.power == 'poweredOn' %}
+                                        <span class="badge badge-powered-on"><i class="fas fa-play me-1"></i>روشن</span>
+                                    {% else %}
+                                        <span class="badge badge-powered-off"><i class="fas fa-stop me-1"></i>خاموش</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ vm.cpu_count }} هسته</td>
+                                <td>{{ vm.memory_mb }} MB</td>
+                                <td>{{ vm.ip }}</td>
+                                <td>
+                                    <span class="badge bg-info">{{ vm.cpu_usage or 0 }} MHz</span>
+                                </td>
+                                <td>
+                                    <span class="badge bg-warning">{{ vm.memory_usage or 0 }} MB</span>
+                                </td>
+                                <td>
+                                    <div class="btn-group" role="group">
+                                        {% if vm.power == 'poweredOn' %}
+                                            <a href="{{ url_for('power_action', name=vm.name, action='off') }}" class="btn btn-warning btn-action" title="خاموش کردن">
+                                                <i class="fas fa-power-off"></i>
+                                            </a>
+                                            <a href="{{ url_for('power_action', name=vm.name, action='reset') }}" class="btn btn-info btn-action" title="ریست">
+                                                <i class="fas fa-redo"></i>
+                                            </a>
+                                        {% else %}
+                                            <a href="{{ url_for('power_action', name=vm.name, action='on') }}" class="btn btn-success btn-action" title="روشن کردن">
+                                                <i class="fas fa-play"></i>
+                                            </a>
+                                        {% endif %}
+                                        <a href="{{ url_for('vm_detail', name=vm.name) }}" class="btn btn-primary btn-action" title="جزئیات">
+                                            <i class="fas fa-info-circle"></i>
+                                        </a>
+                                        <a href="{{ url_for('edit_vm', name=vm.name) }}" class="btn btn-secondary btn-action" title="ویرایش">
+                                            <i class="fas fa-edit"></i>
+                                        </a>
+                                        <button onclick="deleteVM('{{ vm.name }}')" class="btn btn-danger btn-action" title="حذف">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Datastore ها -->
+<div class="row mb-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0"><i class="fas fa-database me-2"></i>Datastore ها</h5>
+            </div>
+            <div class="card-body">
+                {% for ds in datastores %}
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span><i class="fas fa-database me-2 text-primary"></i>{{ ds.name }}</span>
+                        <span class="text-muted">{{ ds.free_gb }} GB آزاد</span>
+                    </div>
+                    <div class="progress">
+                        <div class="progress-bar {% if ds.usage_percent > 90 %}bg-danger{% elif ds.usage_percent > 70 %}bg-warning{% else %}bg-success{% endif %}" 
+                             style="width: {{ ds.usage_percent }}%">
+                            {{ ds.usage_percent }}%
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    
+    <!-- شبکه‌ها -->
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0"><i class="fas fa-network-wired me-2"></i>شبکه‌ها</h5>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>نام</th>
+                                <th>نوع</th>
+                                <th>پورت‌ها</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for net in networks %}
+                            <tr>
+                                <td>{{ net.name }}</td>
+                                <td>{{ net.type }}</td>
+                                <td>{{ net.ports }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function deleteVM(name) {
+    if (confirm(`آیا از حذف ماشین مجازی ${name} مطمئن هستید؟`)) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = `/vm/${name}/delete`;
+        document.body.appendChild(form);
+        form.submit();
+    }
+}
+
+// به‌روزرسانی خودکار
+setTimeout(function() {
+    location.reload();
+}, 60000); // هر 60 ثانیه
+</script>
+{% endblock %}

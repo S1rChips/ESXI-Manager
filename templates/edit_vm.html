@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}ویرایش {{ vm.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header bg-dark text-white">
+                <h5 class="mb-0"><i class="fas fa-edit me-2"></i>ویرایش {{ vm.name }}</h5>
+            </div>
+            <div class="card-body">
+                <form method="post">
+                    <div class="mb-3">
+                        <label class="form-label">تعداد CPU</label>
+                        <input type="number" name="cpu_count" class="form-control" value="{{ vm.cpu_count }}" min="1" max="64">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">حافظه (MB)</label>
+                        <input type="number" name="memory_mb" class="form-control" value="{{ vm.memory_mb }}" min="512" max="1048576" step="512">
+                    </div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-save me-2"></i>ذخیره تغییرات
+                    </button>
+                    <a href="{{ url_for('vm_detail', name=vm.name) }}" class="btn btn-secondary">انصراف</a>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
