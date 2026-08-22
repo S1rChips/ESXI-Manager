@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect to ESXi</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%234f9cf9'/><text x='16' y='23' font-size='19' font-family='sans-serif' font-weight='bold' fill='white' text-anchor='middle'>E</text></svg>">
+</head>
+<body>
+<div class="login-shell">
+  <div class="login-box">
+
+    <div class="logo">
+      <div class="mark">E</div>
+      <h1>ESXi Manager</h1>
+      <p class="tagline">Sign in to a VMware ESXi host to manage it.</p>
+    </div>
+
+    {% if flashes %}
+      <div class="flashes">
+        {% for f in flashes %}<div class="flash {{ f.category }}">{{ f.message }}</div>{% endfor %}
+      </div>
+    {% endif %}
+
+    {% if saved_hosts %}
+      <div class="card">
+        <div class="card-head"><h3>Saved hosts</h3><span class="hint">Click to fill the form</span></div>
+        <div class="card-body">
+          {% for host in saved_hosts %}
+            <div class="saved-host">
+              <div>
+                <div class="name">{{ host.display_name }}</div>
+                <div class="addr">{{ host.username }}@{{ host.address }}:{{ host.port }}{% if host.save_password %} &middot; password saved{% endif %}</div>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn sm"
+                        data-host="{{ host.address }}" data-user="{{ host.username }}"
+                        data-port="{{ host.port }}" data-label="{{ host.label }}"
+                        data-haspw="{{ 1 if host.save_password else 0 }}">Use</button>
+                <form method="post" action="/saved-hosts/{{ host.id }}/delete"
+                      data-confirm="Forget this saved host?">
+                  <button type="submit" class="btn sm danger">Forget</button>
+                </form>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="card-head"><h3>Host connection</h3></div>
+      <div class="card-body">
+        <form method="post" action="/login" id="connect-form">
+          <div class="field">
+            <label for="address">ESXi IP address or hostname</label>
+            <input type="text" id="address" name="address" required autofocus
+                   placeholder="192.168.1.50" autocomplete="off">
+            <div class="help">The management IP of the host, without <span class="mono">https://</span>.</div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="username">Username</label>
+              <input type="text" id="username" name="username" value="root" required autocomplete="username">
+            </div>
+            <div class="field" style="max-width: 120px">
+              <label for="port">Port</label>
+              <input type="number" id="port" name="port" value="443" min="1" max="65535">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" autocomplete="current-password">
+            <div class="help" id="pw-help">The root password you use for the ESXi host console.</div>
+          </div>
+
+          <div class="check">
+            <input type="checkbox" id="remember" name="remember" value="1">
+            <div>
+              <label for="remember">Remember this host</label>
+              <div class="help">Stores the address and username locally for next time.</div>
+            </div>
+          </div>
+
+          <div class="check">
+            <input type="checkbox" id="save_password" name="save_password" value="1">
+            <div>
+              <label for="save_password">Also save the password</label>
+              <div class="help">Encrypted with the key in <span class="mono">data/secret.key</span>. Only enable this on a machine you control.</div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="label">Label <span class="faint">(optional)</span></label>
+            <input type="text" id="label" name="label" placeholder="Lab host 1">
+          </div>
+
+          <button type="submit" class="btn primary" style="width:100%; justify-content:center">
+            Connect
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <p class="small faint" style="text-align:center">
+      Certificate validation is
+      {% if verify_ssl is defined and verify_ssl %}enabled{% else %}disabled by default for self-signed host certificates{% endif %}.
+      Change it with <span class="mono">ESXI_MGR_VERIFY_SSL</span>.
+    </p>
+  </div>
+</div>
+
+<script src="/static/js/app.js"></script>
+<script>
+  document.querySelectorAll("[data-host]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.getElementById("address").value = btn.dataset.host;
+      document.getElementById("username").value = btn.dataset.user;
+      document.getElementById("port").value = btn.dataset.port;
+      document.getElementById("label").value = btn.dataset.label || "";
+      document.getElementById("remember").checked = true;
+
+      var hasPw = btn.dataset.haspw === "1";
+      document.getElementById("save_password").checked = hasPw;
+      document.getElementById("pw-help").textContent = hasPw
+        ? "A saved password will be used if you leave this blank."
+        : "The root password you use for the ESXi host console.";
+      document.getElementById(hasPw ? "address" : "password").focus();
+    });
+  });
+</script>
+</body>
+</html>

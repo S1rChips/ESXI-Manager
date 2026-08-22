@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ console.name }} console - ESXi Manager{% endblock %}
+{% block heading %}Remote console &mdash; {{ console.name }}{% endblock %}
+{% block subheading %}Served directly by the ESXi host{% endblock %}
+
+{% block actions %}<a href="/vms/{{ console.vm_id }}" class="btn ghost">Back to the VM</a>{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-body">
+    <p style="margin-top:0">
+      ESXi serves the VM console from its own web UI. The link below carries a single-use
+      session ticket, so it opens without a second login.
+    </p>
+    <div class="btn-row">
+      <a href="{{ console.url }}" target="_blank" rel="noopener" class="btn primary">Open the console in a new tab</a>
+      <a href="https://{{ console.host }}/ui/#/console/{{ console.vm_id }}" target="_blank" rel="noopener" class="btn ghost">Open the ESXi host UI</a>
+    </div>
+    <p class="small dim mt">
+      Your browser must trust (or let you bypass) the host's certificate. If the tab shows a
+      warning, accept it once for <span class="mono">https://{{ console.host }}</span> and retry.
+      The ticket expires quickly &mdash; reload this page to get a fresh one.
+    </p>
+  </div>
+</div>
+{% endblock %}

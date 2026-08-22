@@ -1,0 +1,316 @@
+{% extends "base.html" %}
+{% block title %}Quick deploy - ESXi Manager{% endblock %}
+{% block heading %}Quick deploy{% endblock %}
+{% block subheading %}Create a running, configured server from a cloud image{% endblock %}
+
+{% block actions %}<a href="/images" class="btn ghost">Manage images</a>{% endblock %}
+
+{% block content %}
+
+{% set ready = images|selectattr('imported')|selectattr('cloud_init')|list %}
+
+{% if not ready %}
+  <div class="flash warning" style="margin-bottom:18px">
+    No cloud image has been imported yet. Import one on the
+    <a href="/images">OS images</a> page first &mdash; that downloads it once, and
+    every deployment afterwards takes seconds.
+  </div>
+{% endif %}
+
+<div id="job-panel" class="card" style="display:none">
+  <div class="card-head">
+    <h3 id="job-title">Deploying&hellip;</h3>
+    <span class="hint" id="job-elapsed"></span>
+  </div>
+  <div class="card-body">
+    <div class="meter" style="height:9px"><span id="job-bar" style="width:0%"></span></div>
+    <div class="small dim mt" id="job-step">starting</div>
+    <pre id="job-log" class="mono small" style="margin-top:12px; max-height:190px; overflow:auto;
+         background:var(--bg-input); border:1px solid var(--border); border-radius:6px;
+         padding:11px; white-space:pre-wrap"></pre>
+    <div id="job-result" class="mt"></div>
+  </div>
+</div>
+
+<form method="post" action="/deploy">
+  <div class="grid cols-2">
+
+    <div class="card">
+      <div class="card-head"><h3>Operating system</h3></div>
+      <div class="card-body">
+        <div class="field">
+          <label for="image_id">Image</label>
+          <select id="image_id" name="image_id" required>
+            {% for img in images if img.cloud_init %}
+              <option value="{{ img.id }}" data-user="{{ img.default_user }}"
+                      data-disk="{{ img.disk_gb }}" {{ 'disabled' if not img.imported }}>
+                {{ img.name }}{% if not img.imported %} — not imported yet{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+          <div class="help">Only imported cloud images can deploy in seconds.</div>
+        </div>
+
+        <div class="field">
+          <label for="name">Server name</label>
+          <input type="text" id="name" name="name" required placeholder="web-01" autocomplete="off">
+          <div class="help">Used as the VM name and the guest hostname.</div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="cpu">vCPUs</label>
+            <input type="number" id="cpu" name="cpu" value="2" min="1" max="64">
+          </div>
+          <div class="field">
+            <label for="memory_mb">Memory (MB)</label>
+            <input type="number" id="memory_mb" name="memory_mb" value="2048" min="256" step="256">
+          </div>
+          <div class="field">
+            <label for="disk_gb">Disk (GB)</label>
+            <input type="number" id="disk_gb" name="disk_gb" value="20" min="0">
+            <div class="help">Grows the image's small disk. 0 keeps it as-is.</div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="datastore">Datastore</label>
+          <select id="datastore" name="datastore">
+            <option value="">Same as the image</option>
+            {% for ds in datastores if ds.accessible %}
+              <option value="{{ ds.name }}">{{ ds.name }} — {{ ds.free|bytes }} free</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Access</h3></div>
+      <div class="card-body">
+        <div class="field">
+          <label for="username">Login user</label>
+          <input type="text" id="username" name="username" placeholder="ubuntu" autocomplete="off">
+          <div class="help">Leave blank to use the image's default account.</div>
+        </div>
+
+        <div class="field">
+          <label for="password">Password</label>
+          <input type="text" id="password" name="password" autocomplete="off"
+                 placeholder="set a password for console and SSH login">
+          <div class="help">
+            Also enables password SSH and sets the same password for root. Leave blank
+            to allow key-only access.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="ssh_keys">SSH public keys &mdash; one per line</label>
+          <textarea id="ssh_keys" name="ssh_keys" rows="3" placeholder="ssh-ed25519 AAAA..."></textarea>
+        </div>
+
+        <div class="field">
+          <label for="packages">Extra packages to install</label>
+          <input type="text" id="packages" name="packages" placeholder="nginx docker.io htop">
+          <div class="help">Installed on first boot; this runs after the VM is already up.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Network</h3></div>
+      <div class="card-body">
+        <div class="field">
+          <label for="network">Port group</label>
+          <select id="network" name="network" required>
+            {% for pg in portgroups %}
+              <option value="{{ pg.name }}" {{ 'selected' if pg.name == 'VM Network' }}>
+                {{ pg.name }} — VLAN {{ pg.vlan_label }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="nic_type">Adapter type</label>
+          <select id="nic_type" name="nic_type">
+            <option value="vmxnet3" selected>vmxnet3</option>
+            <option value="e1000e">e1000e</option>
+            <option value="e1000">e1000</option>
+          </select>
+        </div>
+
+        <fieldset>
+          <legend>IP address</legend>
+          <div class="check">
+            <input type="radio" id="ip-auto" name="ip_mode" value="auto" checked>
+            <div>
+              <label for="ip-auto">Pick a free address automatically</label>
+              <div class="help">Scans the subnet and assigns the first address nothing answers on.</div>
+            </div>
+          </div>
+          <div class="check">
+            <input type="radio" id="ip-static" name="ip_mode" value="static">
+            <label for="ip-static">Use a specific address</label>
+          </div>
+          <div class="check">
+            <input type="radio" id="ip-dhcp" name="ip_mode" value="dhcp">
+            <label for="ip-dhcp">Use DHCP</label>
+          </div>
+        </fieldset>
+
+        <div id="ip-fields">
+          <div class="field-row">
+            <div class="field">
+              <label for="subnet">Subnet (CIDR)</label>
+              <input type="text" id="subnet" name="subnet" value="{{ subnet.cidr }}"
+                     placeholder="192.168.1.0/24">
+            </div>
+            <div class="field">
+              <label for="gateway">Gateway</label>
+              <input type="text" id="gateway" name="gateway" value="{{ subnet.gateway }}"
+                     placeholder="192.168.1.1">
+            </div>
+          </div>
+
+          <div class="field" id="static-field" style="display:none">
+            <label for="static_ip">Static IP address</label>
+            <div class="btn-row">
+              <input type="text" id="static_ip" name="static_ip" placeholder="192.168.1.50">
+              <button type="button" class="btn" id="find-ip">Find a free one</button>
+            </div>
+            <div class="help" id="find-ip-status"></div>
+          </div>
+
+          <div class="field">
+            <label for="nameservers">DNS servers</label>
+            <input type="text" id="nameservers" name="nameservers" value="1.1.1.1,8.8.8.8">
+          </div>
+        </div>
+
+        <div class="check">
+          <input type="checkbox" id="power_on" name="power_on" value="1" checked>
+          <label for="power_on">Power on when ready</label>
+        </div>
+
+        <div class="btn-row mt">
+          <button type="submit" class="btn primary" {{ 'disabled' if not ready }}>Deploy server</button>
+          <a href="/vms" class="btn ghost">Cancel</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>How this works</h3></div>
+      <div class="card-body">
+        <p class="small" style="margin-top:0">
+          Nothing is installed at deploy time. The image is an <strong>already-installed</strong>
+          disk, so the steps are: copy the disk, create a VM around it, write the cloud-init
+          settings into the VM's guestinfo, and power on. The guest applies its hostname,
+          user, password and IP itself on first boot.
+        </p>
+        <dl class="kv small">
+          <dt>Copy disk</dt><dd>a few seconds on a local datastore</dd>
+          <dt>Create VM</dt><dd>about a second</dd>
+          <dt>Power on</dt><dd>about a second</dd>
+          <dt>Guest boots</dt><dd>roughly 15&ndash;30 seconds to SSH</dd>
+        </dl>
+        <p class="small dim">
+          Windows Server has no cloud image, so it cannot use this path &mdash; see the
+          <a href="/images">OS images</a> page for what to do instead.
+        </p>
+      </div>
+    </div>
+
+  </div>
+</form>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // Show the static-IP box only for the matching mode.
+  function syncMode() {
+    var mode = document.querySelector("input[name=ip_mode]:checked").value;
+    document.getElementById("static-field").style.display = mode === "static" ? "" : "none";
+    document.getElementById("ip-fields").style.display = mode === "dhcp" ? "none" : "";
+  }
+  document.querySelectorAll("input[name=ip_mode]").forEach(function (r) {
+    r.addEventListener("change", syncMode);
+  });
+  syncMode();
+
+  // Default the login user and disk size to the chosen image.
+  var picker = document.getElementById("image_id");
+  function syncImage() {
+    var opt = picker.options[picker.selectedIndex];
+    if (!opt) return;
+    var user = document.getElementById("username");
+    if (!user.value || user.dataset.auto !== "0") {
+      user.placeholder = opt.dataset.user || "root";
+    }
+  }
+  picker.addEventListener("change", syncImage);
+  document.getElementById("username").addEventListener("input", function () {
+    this.dataset.auto = "0";
+  });
+  syncImage();
+
+  // Ask the server for a free address without leaving the form.
+  document.getElementById("find-ip").addEventListener("click", function () {
+    var cidr = document.getElementById("subnet").value.trim();
+    var gw = document.getElementById("gateway").value.trim();
+    var status = document.getElementById("find-ip-status");
+    if (!cidr) { status.textContent = "Enter a subnet first."; return; }
+    status.textContent = "Scanning " + cidr + "…";
+    fetch("/api/network/free-ip?cidr=" + encodeURIComponent(cidr) + "&gateway=" + encodeURIComponent(gw),
+          { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d.ip) {
+          document.getElementById("static_ip").value = d.ip;
+          status.textContent = d.ip + " looks free.";
+        } else {
+          status.textContent = d.error || "No free address found.";
+        }
+      })
+      .catch(function () { status.textContent = "The scan failed."; });
+  });
+
+  // Follow a deployment that is already running.
+  var jobId = new URLSearchParams(location.search).get("job");
+  if (!jobId) return;
+
+  var panel  = document.getElementById("job-panel");
+  var bar    = document.getElementById("job-bar");
+  var step   = document.getElementById("job-step");
+  var logBox = document.getElementById("job-log");
+  panel.style.display = "";
+
+  var poller = ESXi.poll("/api/jobs/" + jobId, 1500, function (job) {
+    document.getElementById("job-title").textContent = job.title;
+    document.getElementById("job-elapsed").textContent = job.elapsed + "s elapsed";
+    bar.style.width = job.percent + "%";
+    step.textContent = job.step || job.status;
+    logBox.textContent = (job.log || []).join("\n");
+    logBox.scrollTop = logBox.scrollHeight;
+
+    if (job.status === "success" && job.result) {
+      var r = job.result;
+      document.getElementById("job-result").innerHTML =
+        "<div class='flash success'><div><strong>" + r.name + " is ready in " +
+        r.seconds + " seconds.</strong><br>" +
+        "Address: <span class='mono'>" + r.ip + "</span> &middot; " +
+        "user <span class='mono'>" + r.username + "</span><br>" +
+        "<a href='" + r.url + "'>Open the virtual machine &rarr;</a></div></div>";
+      poller.stop();
+    } else if (job.status === "error") {
+      document.getElementById("job-result").innerHTML =
+        "<div class='flash danger'>" + (job.detail || "The deployment failed.") + "</div>";
+      poller.stop();
+    }
+  });
+})();
+</script>
+{% endblock %}

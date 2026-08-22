@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+{% block title %}Traffic - ESXi Manager{% endblock %}
+{% block heading %}Traffic &amp; bandwidth shaping{% endblock %}
+{% block subheading %}Live throughput per VM, and the port-group limits that cap it{% endblock %}
+
+{% block actions %}
+  <input type="search" placeholder="Filter VMs&hellip;" data-filter="#traffic-table" style="width:180px">
+  <a href="/network" class="btn ghost">Switches &amp; ports</a>
+{% endblock %}
+
+{% block content %}
+
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat">
+    <div class="label">Host receive</div>
+    <div class="value" style="font-size:21px" id="host-rx">{{ overview.host.rx_kbps|kbps }}</div>
+    <div class="meta">peak {{ overview.host.rx_peak|kbps }} in this window</div>
+  </div>
+  <div class="stat">
+    <div class="label">Host transmit</div>
+    <div class="value" style="font-size:21px" id="host-tx">{{ overview.host.tx_kbps|kbps }}</div>
+    <div class="meta">peak {{ overview.host.tx_peak|kbps }} in this window</div>
+  </div>
+  <div class="stat">
+    <div class="label">Dropped packets</div>
+    <div class="value" style="font-size:21px" id="host-drop">{{ overview.host.dropped_rx + overview.host.dropped_tx }}</div>
+    <div class="meta">rx + tx, last sample</div>
+  </div>
+  <div class="stat">
+    <div class="label">Shaped port groups</div>
+    <div class="value" style="font-size:21px">
+      {{ portgroups|selectattr('shaping.enabled')|list|length }}<small> of {{ portgroups|length }}</small>
+    </div>
+    <div class="meta">have an explicit bandwidth cap</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h3>Host network throughput</h3>
+    <span class="hint">real-time, {{ overview.interval }}s samples</span>
+  </div>
+  <div class="card-body">
+    <div class="chart-box"><canvas id="host-chart"></canvas></div>
+    <div class="chart-legend">
+      <span class="item"><span class="swatch" style="background:#a67cf0"></span> Received</span>
+      <span class="item"><span class="swatch" style="background:#f2b544"></span> Transmitted</span>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h3>Per-VM traffic</h3>
+    <span class="hint">sorted by current total throughput</span>
+  </div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table id="traffic-table">
+        <thead>
+          <tr>
+            <th>Virtual machine</th>
+            <th>Port groups</th>
+            <th class="num">In</th>
+            <th class="num">Out</th>
+            <th class="num">Total</th>
+            <th class="num">Peak in</th>
+            <th class="num">Dropped</th>
+            <th>Limit in effect</th>
+          </tr>
+        </thead>
+        <tbody id="traffic-rows">
+          {% for vm in overview.vms %}
+            <tr>
+              <td>
+                <a href="/vms/{{ vm.moid }}/metrics"><strong>{{ vm.name }}</strong></a>
+                {% if not vm.powered_on %}<span class="badge off">off</span>{% endif %}
+              </td>
+              <td class="dim small">{{ vm.networks|join(", ") or "-" }}</td>
+              <td class="num">{{ vm.rx_kbps|kbps }}</td>
+              <td class="num">{{ vm.tx_kbps|kbps }}</td>
+              <td class="num"><strong>{{ vm.total_kbps|kbps }}</strong></td>
+              <td class="num dim">{{ vm.rx_peak|kbps }}</td>
+              <td class="num {{ 'faint' if not (vm.dropped_rx + vm.dropped_tx) }}">{{ vm.dropped_rx + vm.dropped_tx }}</td>
+              <td class="small">
+                {% set limits = [] %}
+                {% for pg in portgroups if pg.name in vm.networks and pg.shaping.enabled %}
+                  {% set _ = limits.append(pg) %}
+                {% endfor %}
+                {% if limits %}
+                  {% for pg in limits %}
+                    <span class="badge shaped">{{ pg.name }}: {{ "%.2f"|format(pg.shaping.average_mbps) }} Mbit/s</span>
+                  {% endfor %}
+                {% else %}
+                  <span class="dim">unlimited</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="8" class="empty">No virtual machines to report on.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h3>Bandwidth limits per port group</h3>
+    <span class="hint">ESXi shapes outbound traffic on a standard switch</span>
+  </div>
+  <div class="card-body">
+    <p class="small dim" style="margin-top:0">
+      A limit applies to <em>every</em> port in the group, so each VM attached to it gets its own
+      allowance &mdash; the cap is not shared between them. <strong>Average</strong> is the sustained
+      rate, <strong>peak</strong> is what a burst may reach, and <strong>burst</strong> is how much
+      data may travel at peak before the average is enforced again.
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Port group</th><th>Switch</th><th class="num">VMs</th><th>Status</th><th class="num">Average</th><th class="num">Peak</th><th class="num">Burst</th><th class="actions">Configure</th></tr>
+        </thead>
+        <tbody>
+          {% for pg in portgroups %}
+            <tr>
+              <td><strong>{{ pg.name }}</strong> <span class="faint small">VLAN {{ pg.vlan_label }}</span></td>
+              <td class="dim">{{ pg.vswitch }}</td>
+              <td class="num">{{ pg.vm_count }}</td>
+              <td>
+                {% if pg.shaping.enabled %}<span class="badge shaped">limited</span>
+                {% elif pg.shaping.inherited %}<span class="badge off">inherits switch</span>
+                {% else %}<span class="badge off">unlimited</span>{% endif %}
+              </td>
+              <td class="num">{{ "%.3f Mbit/s"|format(pg.shaping.average_mbps) if pg.shaping.enabled else "-" }}</td>
+              <td class="num">{{ "%.3f Mbit/s"|format(pg.shaping.peak_mbps) if pg.shaping.enabled else "-" }}</td>
+              <td class="num">{{ "%.3f MB"|format(pg.shaping.burst_mb) if pg.shaping.enabled else "-" }}</td>
+              <td class="actions">
+                <button class="btn sm primary" data-modal-open="modal-shape"
+                        data-fill='{"name": "{{ pg.name }}", "average_mbps": {{ pg.shaping.average_mbps or 100 }}, "peak_mbps": {{ pg.shaping.peak_mbps or 200 }}, "burst_mb": {{ pg.shaping.burst_mb or 12 }}, "enabled": {{ 'true' if pg.shaping.enabled else 'false' }}}'>
+                  Set limit
+                </button>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="8" class="empty">No port groups to shape.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h3>Switch-level defaults</h3><span class="hint">Inherited by port groups without their own policy</span></div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Virtual switch</th><th>Status</th><th class="num">Average</th><th class="num">Peak</th><th class="num">Burst</th><th class="actions">Configure</th></tr></thead>
+        <tbody>
+          {% for sw in vswitches %}
+            <tr>
+              <td><strong>{{ sw.name }}</strong></td>
+              <td>{% if sw.shaping.enabled %}<span class="badge shaped">limited</span>{% else %}<span class="badge off">unlimited</span>{% endif %}</td>
+              <td class="num">{{ "%.3f Mbit/s"|format(sw.shaping.average_mbps) if sw.shaping.enabled else "-" }}</td>
+              <td class="num">{{ "%.3f Mbit/s"|format(sw.shaping.peak_mbps) if sw.shaping.enabled else "-" }}</td>
+              <td class="num">{{ "%.3f MB"|format(sw.shaping.burst_mb) if sw.shaping.enabled else "-" }}</td>
+              <td class="actions">
+                <button class="btn sm" data-modal-open="modal-shape-sw"
+                        data-fill='{"name": "{{ sw.name }}", "average_mbps": {{ sw.shaping.average_mbps or 1000 }}, "peak_mbps": {{ sw.shaping.peak_mbps or 2000 }}, "burst_mb": {{ sw.shaping.burst_mb or 120 }}, "enabled": {{ 'true' if sw.shaping.enabled else 'false' }}}'>
+                  Set default
+                </button>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- --------------------------------------------------------------- modals -->
+
+<div class="modal-backdrop" id="modal-shape">
+  <div class="modal">
+    <div class="card-head"><h3>Port group bandwidth limit</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/network/portgroup/shaping">
+      <div class="modal-body">
+        <input type="hidden" name="name">
+        <input type="hidden" name="next_url" value="/network/traffic">
+
+        <div class="check">
+          <input type="checkbox" id="shape-enabled" name="enabled" value="1">
+          <div>
+            <label for="shape-enabled">Enforce a bandwidth limit</label>
+            <div class="help">Clear this to leave traffic unlimited.</div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="shape-avg">Average bandwidth (Mbit/s)</label>
+          <input type="number" id="shape-avg" name="average_mbps" step="0.001" min="0" value="100">
+          <div class="help">The sustained rate each port is allowed over time.</div>
+        </div>
+
+        <div class="field">
+          <label for="shape-peak">Peak bandwidth (Mbit/s)</label>
+          <input type="number" id="shape-peak" name="peak_mbps" step="0.001" min="0" value="200">
+          <div class="help">Must be at least the average. Leave equal to the average for a hard cap.</div>
+        </div>
+
+        <div class="field">
+          <label for="shape-burst">Burst size (MB)</label>
+          <input type="number" id="shape-burst" name="burst_mb" step="0.001" min="0" value="12">
+          <div class="help">How much may move at peak rate before the average is enforced. Leave 0 to let the app pick one second of average traffic.</div>
+        </div>
+
+        <div class="check">
+          <input type="checkbox" id="shape-inherit" name="inherit" value="1">
+          <div>
+            <label for="shape-inherit">Instead, inherit from the virtual switch</label>
+            <div class="help">Removes this port group's own policy. Overrides the settings above.</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Apply limit</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-shape-sw">
+  <div class="modal">
+    <div class="card-head"><h3>Switch default bandwidth limit</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/network/vswitch/shaping">
+      <div class="modal-body">
+        <input type="hidden" name="name">
+        <input type="hidden" name="next_url" value="/network/traffic">
+        <div class="check">
+          <input type="checkbox" id="swshape-enabled" name="enabled" value="1">
+          <div>
+            <label for="swshape-enabled">Enforce a default limit on this switch</label>
+            <div class="help">Port groups with their own policy are unaffected.</div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="swshape-avg">Average bandwidth (Mbit/s)</label>
+          <input type="number" id="swshape-avg" name="average_mbps" step="0.001" min="0" value="1000">
+        </div>
+        <div class="field">
+          <label for="swshape-peak">Peak bandwidth (Mbit/s)</label>
+          <input type="number" id="swshape-peak" name="peak_mbps" step="0.001" min="0" value="2000">
+        </div>
+        <div class="field">
+          <label for="swshape-burst">Burst size (MB)</label>
+          <input type="number" id="swshape-burst" name="burst_mb" step="0.001" min="0" value="120">
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Apply default</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var chart = new ESXi.LineChart(document.getElementById("host-chart"), { format: ESXi.formatRate });
+
+  ESXi.poll("/api/traffic?samples=30", 20000, function (data) {
+    var s = (data.host && data.host.series) || {};
+    var vals = function (k) { return (s[k] || {}).values || []; };
+
+    chart.setData(data.host.timestamps, [
+      { label: "Received",    values: vals("net.received.average"),    color: "#a67cf0" },
+      { label: "Transmitted", values: vals("net.transmitted.average"), color: "#f2b544" }
+    ]);
+
+    document.getElementById("host-rx").textContent   = ESXi.formatRate(data.host.rx_kbps);
+    document.getElementById("host-tx").textContent   = ESXi.formatRate(data.host.tx_kbps);
+    document.getElementById("host-drop").textContent = (data.host.dropped_rx + data.host.dropped_tx);
+
+    // Refresh the per-VM rates in place, keeping the shaping column from the server render.
+    var byName = {};
+    (data.vms || []).forEach(function (vm) { byName[vm.name] = vm; });
+
+    document.querySelectorAll("#traffic-rows tr").forEach(function (row) {
+      var link = row.querySelector("td strong");
+      if (!link) return;
+      var vm = byName[link.textContent.trim()];
+      if (!vm) return;
+      var cells = row.querySelectorAll("td");
+      if (cells.length < 7) return;
+      cells[2].textContent = ESXi.formatRate(vm.rx_kbps);
+      cells[3].textContent = ESXi.formatRate(vm.tx_kbps);
+      cells[4].innerHTML   = "<strong>" + ESXi.formatRate(vm.total_kbps) + "</strong>";
+      cells[5].textContent = ESXi.formatRate(vm.rx_peak);
+      cells[6].textContent = vm.dropped_rx + vm.dropped_tx;
+    });
+  });
+})();
+</script>
+{% endblock %}

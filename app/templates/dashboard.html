@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - ESXi Manager{% endblock %}
+{% block heading %}{{ summary.name }}{% endblock %}
+{% block subheading %}{{ summary.product }} &middot; build {{ summary.build }} &middot; up {{ summary.uptime }}{% endblock %}
+
+{% block actions %}
+  <a href="/vms/new" class="btn primary">Create virtual machine</a>
+  <a href="/host" class="btn">Host settings</a>
+{% endblock %}
+
+{% block content %}
+
+{% if summary.in_maintenance %}
+  <div class="flash warning" style="margin-bottom:18px">
+    This host is in maintenance mode. Virtual machines cannot be powered on.
+  </div>
+{% endif %}
+
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat">
+    <div class="label">CPU</div>
+    <div class="value">{{ summary.cpu_percent }}<small>%</small></div>
+    <div class="meter {{ summary.cpu_percent|pct_class }}"><span style="width: {{ summary.cpu_percent }}%"></span></div>
+    <div class="meta">{{ summary.cpu_used_mhz }} of {{ summary.cpu_total_mhz }} MHz &middot; {{ summary.cpu_cores }} cores</div>
+  </div>
+
+  <div class="stat">
+    <div class="label">Memory</div>
+    <div class="value">{{ summary.mem_percent }}<small>%</small></div>
+    <div class="meter {{ summary.mem_percent|pct_class }}"><span style="width: {{ summary.mem_percent }}%"></span></div>
+    <div class="meta">{{ summary.mem_used|bytes }} of {{ summary.mem_total|bytes }}</div>
+  </div>
+
+  <div class="stat">
+    <div class="label">Storage</div>
+    <div class="value">{{ summary.ds_percent }}<small>%</small></div>
+    <div class="meter {{ summary.ds_percent|pct_class }}"><span style="width: {{ summary.ds_percent }}%"></span></div>
+    <div class="meta">{{ summary.ds_free|bytes }} free of {{ summary.ds_capacity|bytes }}</div>
+  </div>
+
+  <div class="stat">
+    <div class="label">Virtual machines</div>
+    <div class="value">{{ summary.vm_total }}</div>
+    <div class="meta" style="margin-top:12px">
+      <span class="badge on">{{ summary.vm_powered_on }} on</span>
+      <span class="badge off">{{ summary.vm_powered_off }} off</span>
+    </div>
+  </div>
+</div>
+
+<div class="grid cols-2">
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Live performance</h3>
+      <span class="hint">20-second real-time samples</span>
+    </div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="cpu-chart"></canvas></div>
+      <div class="chart-legend">
+        <span class="item"><span class="swatch" style="background:#4f9cf9"></span> CPU %</span>
+        <span class="item"><span class="swatch" style="background:#3ecf8e"></span> Memory %</span>
+      </div>
+
+      <div class="chart-box mt"><canvas id="net-chart"></canvas></div>
+      <div class="chart-legend">
+        <span class="item"><span class="swatch" style="background:#a67cf0"></span> Received</span>
+        <span class="item"><span class="swatch" style="background:#f2b544"></span> Transmitted</span>
+        <span class="item" id="net-now"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h3>Hardware</h3></div>
+    <div class="card-body">
+      <dl class="kv">
+        <dt>Vendor</dt><dd>{{ summary.vendor or "-" }}</dd>
+        <dt>Model</dt><dd>{{ summary.model or "-" }}</dd>
+        <dt>Processor</dt><dd>{{ summary.cpu_model or "-" }}</dd>
+        <dt>Sockets / cores</dt><dd>{{ summary.cpu_packages }} sockets, {{ summary.cpu_cores }} cores, {{ summary.cpu_threads }} threads</dd>
+        <dt>Memory</dt><dd>{{ summary.mem_total|bytes }}</dd>
+        <dt>Network cards</dt><dd>{{ summary.nics }}</dd>
+        <dt>Storage adapters</dt><dd>{{ summary.hbas }}</dd>
+        <dt>Hypervisor</dt><dd>{{ summary.product }}</dd>
+        <dt>Connection</dt><dd><span class="badge {{ 'on' if summary.connection_state == 'connected' else 'err' }}">{{ summary.connection_state }}</span></dd>
+        <dt>Booted</dt><dd>{{ summary.boot_time|dt }}</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Datastores</h3>
+      <a href="/storage" class="hint">Manage &rarr;</a>
+    </div>
+    <div class="card-body tight">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Type</th><th class="num">Free</th><th class="num">Capacity</th><th>Used</th></tr></thead>
+          <tbody>
+            {% for ds in summary.datastores %}
+              {% set pct = ((ds.capacity - ds.free) / ds.capacity * 100)|round(1) if ds.capacity else 0 %}
+              <tr>
+                <td><a href="/storage/browse/{{ ds.name }}">{{ ds.name }}</a></td>
+                <td class="dim">{{ ds.type }}</td>
+                <td class="num">{{ ds.free|bytes }}</td>
+                <td class="num">{{ ds.capacity|bytes }}</td>
+                <td style="min-width:120px">
+                  <div class="meter {{ pct|pct_class }}"><span style="width: {{ pct }}%"></span></div>
+                  <span class="small dim">{{ pct }}%</span>
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="5" class="empty">No datastores attached.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Recent activity</h3>
+      <a href="/tasks" class="hint">All tasks &rarr;</a>
+    </div>
+    <div class="card-body tight">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Task</th><th>Object</th><th>State</th><th>When</th></tr></thead>
+          <tbody>
+            {% for t in tasks %}
+              <tr>
+                <td>{{ t.name or t.description }}</td>
+                <td class="dim">{{ t.entity or "-" }}</td>
+                <td>
+                  <span class="badge {{ 'on' if t.state == 'success' else ('err' if t.state == 'error' else 'info') }}">{{ t.state }}</span>
+                </td>
+                <td class="dim small nowrap">{{ t.completed|dt("%H:%M:%S") if t.completed else t.queued|dt("%H:%M:%S") }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="4" class="empty">No recent tasks on this host.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="card">
+  <div class="card-head"><h3>Latest host events</h3><a href="/tasks" class="hint">Full log &rarr;</a></div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:150px">Time</th><th style="width:90px">User</th><th>Message</th></tr></thead>
+        <tbody>
+          {% for e in events %}
+            <tr>
+              <td class="dim small nowrap">{{ e.time|dt }}</td>
+              <td class="dim small">{{ e.user }}</td>
+              <td class="small">
+                {% if e.severity == 'error' %}<span class="badge err">error</span>
+                {% elif e.severity == 'warning' %}<span class="badge susp">warn</span>{% endif %}
+                {{ e.message }}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="3" class="empty">No events reported.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var cpuChart = new ESXi.LineChart(document.getElementById("cpu-chart"), {
+    format: function (v) { return Math.round(v) + "%"; }
+  });
+  var netChart = new ESXi.LineChart(document.getElementById("net-chart"), {
+    format: function (v) { return ESXi.formatRate(v); }
+  });
+
+  ESXi.poll("/api/metrics/host?samples=40", 20000, function (data) {
+    var s = data.series || {};
+    var pick = function (key) { return (s[key] || {}).values || []; };
+
+    cpuChart.setData(data.timestamps, [
+      { label: "CPU %",    values: pick("cpu.usage.average").map(function (v) { return v / 100; }), color: "#4f9cf9" },
+      { label: "Memory %", values: pick("mem.usage.average").map(function (v) { return v / 100; }), color: "#3ecf8e" }
+    ]);
+
+    var rx = pick("net.received.average");
+    var tx = pick("net.transmitted.average");
+    netChart.setData(data.timestamps, [
+      { label: "Received",    values: rx, color: "#a67cf0" },
+      { label: "Transmitted", values: tx, color: "#f2b544" }
+    ]);
+
+    var now = document.getElementById("net-now");
+    if (rx.length) {
+      now.textContent = "now: " + ESXi.formatRate(rx[rx.length - 1]) + " in / " +
+                        ESXi.formatRate(tx[tx.length - 1] || 0) + " out";
+    }
+  });
+})();
+</script>
+{% endblock %}

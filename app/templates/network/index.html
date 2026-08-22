@@ -1,0 +1,375 @@
+{% extends "base.html" %}
+{% block title %}Networking - ESXi Manager{% endblock %}
+{% block heading %}Networking{% endblock %}
+{% block subheading %}{{ vswitches|length }} virtual switches &middot; {{ portgroups|length }} port groups &middot; {{ pnics|length }} physical adapters{% endblock %}
+
+{% block actions %}
+  <button class="btn" data-modal-open="modal-new-pg">Add port group</button>
+  <button class="btn primary" data-modal-open="modal-new-vswitch">Add virtual switch</button>
+  <a href="/network/traffic" class="btn ghost">Traffic &amp; shaping</a>
+{% endblock %}
+
+{% block content %}
+
+<div data-tabs-scope>
+  <div class="tabs" data-tabs>
+    <button data-tab="switches" class="active">Virtual switches</button>
+    <button data-tab="portgroups">Port groups</button>
+    <button data-tab="pnics">Physical adapters</button>
+    <button data-tab="vmkernel">VMkernel adapters</button>
+    <button data-tab="tcpip">DNS &amp; routing</button>
+  </div>
+
+  <!-- --------------------------------------------------------- vswitches -->
+  <div data-panel="switches" class="tab-panel active">
+    {% for sw in vswitches %}
+      <div class="card">
+        <div class="card-head">
+          <h3>{{ sw.name }}</h3>
+          <div class="btn-row">
+            {% if sw.shaping.enabled %}<span class="badge shaped">shaped at {{ "%.1f"|format(sw.shaping.average_mbps) }} Mbit/s</span>{% endif %}
+            <span class="badge off">MTU {{ sw.mtu }}</span>
+            <span class="badge off">{{ sw.ports }} ports</span>
+            <form method="post" action="/network/vswitch/delete"
+                  data-confirm="Delete virtual switch {{ sw.name }}? Port groups on it must be removed first.">
+              <input type="hidden" name="name" value="{{ sw.name }}">
+              <button class="btn sm danger">Delete</button>
+            </form>
+          </div>
+        </div>
+        <div class="card-body">
+          <dl class="kv">
+            <dt>Uplinks</dt>
+            <dd>
+              {% for u in sw.uplink_names %}<span class="badge info">{{ u }}</span> {% else %}
+                <span class="dim">None &mdash; this is an internal-only switch.</span>
+              {% endfor %}
+            </dd>
+            <dt>Port groups</dt>
+            <dd class="pill-row">
+              {% for pg in sw.portgroups %}<span class="badge off">{{ pg }}</span>{% else %}<span class="dim">None</span>{% endfor %}
+            </dd>
+            <dt>Ports available</dt><dd>{{ sw.ports_available }} of {{ sw.ports }}</dd>
+            <dt>Load balancing</dt><dd class="dim">{{ sw.teaming.policy or "default" }}</dd>
+            <dt>Promiscuous mode</dt><dd class="dim">{{ "accept" if sw.security.promiscuous else "reject" }}</dd>
+          </dl>
+
+          <details class="inline">
+            <summary>Edit this switch</summary>
+            <div>
+              <form method="post" action="/network/vswitch/update">
+                <input type="hidden" name="name" value="{{ sw.name }}">
+                <div class="field-row">
+                  <div class="field">
+                    <label>Number of ports</label>
+                    <input type="number" name="num_ports" value="{{ sw.ports }}" min="8" max="4096">
+                  </div>
+                  <div class="field">
+                    <label>MTU</label>
+                    <input type="number" name="mtu" value="{{ sw.mtu }}" min="1280" max="9000">
+                    <div class="help">9000 enables jumbo frames end to end.</div>
+                  </div>
+                  <div class="field">
+                    <label>Uplink adapters</label>
+                    <select name="uplinks" multiple>
+                      {% for nic in pnics %}
+                        <option value="{{ nic.device }}" {{ 'selected' if nic.device in sw.uplink_names }}>
+                          {{ nic.device }} &mdash; {{ nic.speed_mb }} Mb {{ "up" if nic.link_up else "down" }}
+                        </option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+                <button class="btn primary sm">Save switch</button>
+              </form>
+
+              <hr style="border:none; border-top:1px solid var(--border); margin:16px 0">
+
+              <form method="post" action="/network/vswitch/shaping">
+                <input type="hidden" name="name" value="{{ sw.name }}">
+                <input type="hidden" name="next_url" value="/network">
+                <div class="check">
+                  <input type="checkbox" id="sw-shape-{{ loop.index }}" name="enabled" value="1" {{ 'checked' if sw.shaping.enabled }}>
+                  <div>
+                    <label for="sw-shape-{{ loop.index }}">Limit outbound traffic on this switch</label>
+                    <div class="help">Every port group inherits this unless it sets its own policy.</div>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label>Average (Mbit/s)</label>
+                    <input type="number" name="average_mbps" step="0.001" min="0" value="{{ sw.shaping.average_mbps }}">
+                  </div>
+                  <div class="field">
+                    <label>Peak (Mbit/s)</label>
+                    <input type="number" name="peak_mbps" step="0.001" min="0" value="{{ sw.shaping.peak_mbps }}">
+                  </div>
+                  <div class="field">
+                    <label>Burst (MB)</label>
+                    <input type="number" name="burst_mb" step="0.001" min="0" value="{{ sw.shaping.burst_mb }}">
+                  </div>
+                </div>
+                <button class="btn sm">Apply shaping</button>
+              </form>
+            </div>
+          </details>
+        </div>
+      </div>
+    {% else %}
+      <div class="card"><div class="empty">No virtual switches on this host.</div></div>
+    {% endfor %}
+  </div>
+
+  <!-- -------------------------------------------------------- port groups -->
+  <div data-panel="portgroups" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h3>Port groups</h3><span class="hint">VM traffic attaches here</span></div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Virtual switch</th><th>VLAN</th><th class="num">VMs</th><th>Shaping</th><th>Security</th><th class="actions">Actions</th></tr>
+            </thead>
+            <tbody>
+              {% for pg in portgroups %}
+                <tr>
+                  <td><strong>{{ pg.name }}</strong></td>
+                  <td class="dim">{{ pg.vswitch }}</td>
+                  <td><span class="badge off">{{ pg.vlan_label }}</span></td>
+                  <td class="num">{{ pg.vm_count }}</td>
+                  <td>
+                    {% if pg.shaping.enabled %}
+                      <span class="badge shaped">{{ "%.2f"|format(pg.shaping.average_mbps) }} Mbit/s</span>
+                    {% elif pg.shaping.inherited %}<span class="badge off">inherited</span>
+                    {% else %}<span class="badge off">unlimited</span>{% endif %}
+                  </td>
+                  <td class="small dim">
+                    {% if pg.security.promiscuous %}<span class="badge susp">promiscuous</span>{% endif %}
+                    {% if pg.security.forged_transmits %}<span class="badge susp">forged tx</span>{% endif %}
+                    {% if not pg.security.promiscuous and not pg.security.forged_transmits %}default{% endif %}
+                  </td>
+                  <td class="actions">
+                    <div class="btn-row" style="justify-content:flex-end">
+                      <button class="btn sm" data-modal-open="modal-edit-pg"
+                              data-fill='{"name": "{{ pg.name }}", "new_name": "{{ pg.name }}", "vlan_id": {{ pg.vlan }}}'>Edit</button>
+                      <button class="btn sm" data-modal-open="modal-security-pg"
+                              data-fill='{"name": "{{ pg.name }}"}'>Security</button>
+                      <a href="/network/traffic" class="btn sm ghost">Shape</a>
+                      <form method="post" action="/network/portgroup/delete"
+                            data-confirm="Delete port group {{ pg.name }}? VMs using it lose connectivity.">
+                        <input type="hidden" name="name" value="{{ pg.name }}">
+                        <button class="btn sm danger">Delete</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="7" class="empty">No port groups defined.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ----------------------------------------------------- physical nics -->
+  <div data-panel="pnics" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h3>Physical network adapters</h3></div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Device</th><th>MAC address</th><th>Link</th><th class="num">Speed</th><th>Duplex</th><th>Driver</th><th>PCI</th></tr></thead>
+            <tbody>
+              {% for nic in pnics %}
+                <tr>
+                  <td><strong>{{ nic.device }}</strong></td>
+                  <td class="mono small">{{ nic.mac }}</td>
+                  <td><span class="badge {{ 'on' if nic.link_up else 'err' }}">{{ "up" if nic.link_up else "down" }}</span></td>
+                  <td class="num">{{ nic.speed_mb }} Mb</td>
+                  <td class="dim">{{ nic.duplex or "-" }}</td>
+                  <td class="dim small">{{ nic.driver }}</td>
+                  <td class="mono small dim">{{ nic.pci }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="7" class="empty">No physical adapters reported.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- --------------------------------------------------------- vmkernel -->
+  <div data-panel="vmkernel" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h3>VMkernel adapters</h3><span class="hint">Management, vMotion and storage traffic</span></div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Device</th><th>Port group</th><th>IP address</th><th>Netmask</th><th>MAC</th><th class="num">MTU</th><th>Source</th></tr></thead>
+            <tbody>
+              {% for v in vmkernels %}
+                <tr>
+                  <td><strong>{{ v.device }}</strong></td>
+                  <td class="dim">{{ v.portgroup }}</td>
+                  <td class="mono">{{ v.ip or "-" }}</td>
+                  <td class="mono small dim">{{ v.netmask or "-" }}</td>
+                  <td class="mono small dim">{{ v.mac }}</td>
+                  <td class="num">{{ v.mtu }}</td>
+                  <td><span class="badge {{ 'info' if v.dhcp else 'off' }}">{{ "DHCP" if v.dhcp else "static" }}</span></td>
+                </tr>
+              {% else %}
+                <tr><td colspan="7" class="empty">No VMkernel adapters.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------ tcp/ip -->
+  <div data-panel="tcpip" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h3>DNS and routing</h3></div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>Host name</dt><dd>{{ dns.hostname }}</dd>
+          <dt>Domain</dt><dd>{{ dns.domain or "-" }}</dd>
+          <dt>Configuration</dt><dd><span class="badge {{ 'info' if dns.dhcp_dns else 'off' }}">{{ "from DHCP" if dns.dhcp_dns else "static" }}</span></dd>
+          <dt>Name servers</dt>
+          <dd>{% for ns in dns.nameservers %}<div class="mono">{{ ns }}</div>{% else %}<span class="dim">None</span>{% endfor %}</dd>
+          <dt>Search domains</dt>
+          <dd>{% for sd in dns.search_domains %}<div class="mono small">{{ sd }}</div>{% else %}<span class="dim">None</span>{% endfor %}</dd>
+          <dt>Default gateway</dt><dd class="mono">{{ dns.default_gateway or "-" }}</dd>
+          <dt>IPv6 gateway</dt><dd class="mono small">{{ dns.gateway_v6 or "-" }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- --------------------------------------------------------------- modals -->
+
+<div class="modal-backdrop" id="modal-new-vswitch">
+  <div class="modal">
+    <div class="card-head"><h3>New virtual switch</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/network/vswitch/create">
+      <div class="modal-body">
+        <div class="field">
+          <label for="nsw-name">Name</label>
+          <input type="text" id="nsw-name" name="name" placeholder="vSwitch1" required>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="nsw-ports">Ports</label>
+            <input type="number" id="nsw-ports" name="num_ports" value="128" min="8" max="4096">
+          </div>
+          <div class="field">
+            <label for="nsw-mtu">MTU</label>
+            <input type="number" id="nsw-mtu" name="mtu" value="1500" min="1280" max="9000">
+          </div>
+        </div>
+        <div class="field">
+          <label for="nsw-uplinks">Uplink adapters</label>
+          <select id="nsw-uplinks" name="uplinks" multiple>
+            {% for nic in pnics %}
+              <option value="{{ nic.device }}">{{ nic.device }} &mdash; {{ nic.speed_mb }} Mb {{ "up" if nic.link_up else "down" }}</option>
+            {% endfor %}
+          </select>
+          <div class="help">Leave empty for an isolated switch with no physical uplink.</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Create switch</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-new-pg">
+  <div class="modal">
+    <div class="card-head"><h3>New port group</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/network/portgroup/create">
+      <div class="modal-body">
+        <div class="field">
+          <label for="npg-name">Name</label>
+          <input type="text" id="npg-name" name="name" placeholder="Production" required>
+        </div>
+        <div class="field">
+          <label for="npg-sw">Virtual switch</label>
+          <select id="npg-sw" name="vswitch" required>
+            {% for sw in vswitches %}<option value="{{ sw.name }}">{{ sw.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="npg-vlan">VLAN ID</label>
+          <input type="number" id="npg-vlan" name="vlan_id" value="0" min="0" max="4095">
+          <div class="help">0 = no VLAN tagging. 4095 = trunk all VLANs to the guest.</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Create port group</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-edit-pg">
+  <div class="modal">
+    <div class="card-head"><h3>Edit port group</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/network/portgroup/update">
+      <div class="modal-body">
+        <input type="hidden" name="name">
+        <div class="field">
+          <label for="epg-name">Name</label>
+          <input type="text" id="epg-name" name="new_name" required>
+        </div>
+        <div class="field">
+          <label for="epg-vlan">VLAN ID</label>
+          <input type="number" id="epg-vlan" name="vlan_id" min="0" max="4095">
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-security-pg">
+  <div class="modal">
+    <div class="card-head"><h3>Port group security</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/network/portgroup/security">
+      <div class="modal-body">
+        <input type="hidden" name="name">
+        {% for field, label, help in [
+            ('promiscuous', 'Promiscuous mode', 'Lets a guest see traffic for other VMs on the port group. Needed for IDS and packet capture; a risk otherwise.'),
+            ('mac_changes', 'MAC address changes', 'Allows a guest to change the MAC of its adapter.'),
+            ('forged_transmits', 'Forged transmits', 'Allows frames with a source MAC other than the adapter\'s own. Needed for nested virtualisation.')] %}
+          <fieldset>
+            <legend>{{ label }}</legend>
+            <div class="btn-row">
+              <label class="check"><input type="radio" name="{{ field }}" value="accept"> Accept</label>
+              <label class="check"><input type="radio" name="{{ field }}" value="reject"> Reject</label>
+              <label class="check"><input type="radio" name="{{ field }}" value="inherit" checked> Inherit</label>
+            </div>
+            <div class="help">{{ help }}</div>
+          </fieldset>
+        {% endfor %}
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Apply</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}

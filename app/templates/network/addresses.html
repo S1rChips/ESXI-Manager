@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}IP addresses - ESXi Manager{% endblock %}
+{% block heading %}IP addresses{% endblock %}
+{% block subheading %}Find out which addresses on a subnet are free before assigning one{% endblock %}
+
+{% block content %}
+
+<div class="card">
+  <div class="card-head"><h3>Scan a subnet</h3></div>
+  <div class="card-body">
+    <form method="post" action="/network/addresses">
+      <div class="field-row">
+        <div class="field">
+          <label for="cidr">Subnet (CIDR)</label>
+          <input type="text" id="cidr" name="cidr" required
+                 value="{{ cidr or subnet.cidr }}" placeholder="192.168.1.0/24">
+          {% if subnet.host_ip %}
+            <div class="help">
+              The host's management address is
+              <span class="mono">{{ subnet.host_ip }}</span>
+              {% if subnet.gateway %}, gateway <span class="mono">{{ subnet.gateway }}</span>{% endif %}.
+            </div>
+          {% endif %}
+        </div>
+        <div class="field">
+          <label for="limit">Addresses to check</label>
+          <input type="number" id="limit" name="limit" value="64" min="1" max="512">
+          <div class="help">Counted from the start of the range.</div>
+        </div>
+      </div>
+
+      <div class="check">
+        <input type="checkbox" id="deep" name="deep" value="1">
+        <div>
+          <label for="deep">Also probe common TCP ports</label>
+          <div class="help">Catches hosts that ignore ping. Slower, but more accurate.</div>
+        </div>
+      </div>
+
+      <button class="btn primary">Scan</button>
+    </form>
+  </div>
+</div>
+
+{% if scan %}
+  <div class="grid cols-4" style="margin-bottom:18px">
+    <div class="stat">
+      <div class="label">Scanned</div>
+      <div class="value">{{ scan.scanned }}</div>
+      <div class="meta">addresses in {{ scan.cidr }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Free</div>
+      <div class="value" style="color:var(--ok)">{{ scan.free|length }}</div>
+      <div class="meta">nothing answered</div>
+    </div>
+    <div class="stat">
+      <div class="label">In use</div>
+      <div class="value" style="color:var(--warn)">
+        {{ scan.addresses|selectattr('state', 'equalto', 'in-use')|list|length }}
+      </div>
+      <div class="meta">something replied</div>
+    </div>
+    <div class="stat">
+      <div class="label">Reserved</div>
+      <div class="value" style="color:var(--accent)">
+        {{ scan.addresses|selectattr('state', 'equalto', 'reserved')|list|length }}
+      </div>
+      <div class="meta">known to ESXi</div>
+    </div>
+  </div>
+
+  {% if scan.free %}
+    <div class="flash success" style="margin-bottom:18px">
+      First free address: <span class="mono"><strong>{{ scan.free[0] }}</strong></span>
+      &mdash; <a href="/deploy">use it for a new server</a>.
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <div class="card-head">
+      <h3>{{ scan.cidr }}</h3>
+      <span class="hint">netmask {{ scan.netmask }}</span>
+    </div>
+    <div class="card-body">
+      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px,1fr)); gap:7px">
+        {% for row in scan.addresses %}
+          {% set colour = 'var(--ok)' if row.state == 'free'
+                          else ('var(--accent)' if row.state == 'reserved' else 'var(--warn)') %}
+          <div style="padding:7px 10px; border-radius:6px; border:1px solid var(--border);
+                      background:var(--bg-input); border-left:3px solid {{ colour }}">
+            <div class="mono small">{{ row.ip }}</div>
+            <div class="faint" style="font-size:11px">{{ row.state }}</div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+{% endblock %}

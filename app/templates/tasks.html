@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Tasks &amp; events - ESXi Manager{% endblock %}
+{% block heading %}Tasks &amp; events{% endblock %}
+{% block subheading %}What the host is doing, and what this console changed{% endblock %}
+
+{% block content %}
+
+<div data-tabs-scope>
+  <div class="tabs" data-tabs>
+    <button data-tab="tasks" class="active">Host tasks</button>
+    <button data-tab="events">Host events</button>
+    <button data-tab="audit">This console's audit log</button>
+  </div>
+
+  <div data-panel="tasks" class="tab-panel active">
+    <div class="card">
+      <div class="card-head"><h3>Recent tasks</h3><span class="hint">refreshes every 20 seconds</span></div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Task</th><th>Object</th><th>User</th><th>State</th><th class="num">Progress</th><th>Started</th><th>Completed</th></tr></thead>
+            <tbody id="task-rows">
+              {% for t in tasks %}
+                <tr>
+                  <td>{{ t.name or t.description }}</td>
+                  <td class="dim">{{ t.entity or "-" }}</td>
+                  <td class="dim small">{{ t.user }}</td>
+                  <td>
+                    <span class="badge {{ 'on' if t.state == 'success' else ('err' if t.state == 'error' else 'info') }}">{{ t.state }}</span>
+                    {% if t.error %}<div class="small" style="color:var(--critical)">{{ t.error }}</div>{% endif %}
+                  </td>
+                  <td class="num">{{ t.progress }}%</td>
+                  <td class="dim small nowrap">{{ t.started|dt }}</td>
+                  <td class="dim small nowrap">{{ t.completed|dt }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="7" class="empty">No recent tasks.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="events" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h3>Host events</h3>
+        <input type="search" placeholder="Filter&hellip;" data-filter="#event-table" style="width:170px">
+      </div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table id="event-table">
+            <thead><tr><th style="width:160px">Time</th><th style="width:110px">User</th><th style="width:90px">Severity</th><th>Message</th></tr></thead>
+            <tbody>
+              {% for e in events %}
+                <tr>
+                  <td class="dim small nowrap">{{ e.time|dt }}</td>
+                  <td class="dim small">{{ e.user }}</td>
+                  <td>
+                    <span class="badge {{ 'err' if e.severity == 'error' else ('susp' if e.severity == 'warning' else 'off') }}">{{ e.severity }}</span>
+                  </td>
+                  <td class="small">{{ e.message }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="4" class="empty">No events reported.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="audit" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h3>Audit log</h3>
+        <span class="hint">every change this console made to {{ session_info.address }}</span>
+      </div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:160px">Time</th><th>Action</th><th>Target</th><th style="width:90px">Actor</th><th style="width:80px">Result</th><th>Detail</th></tr></thead>
+            <tbody>
+              {% for a in activity %}
+                <tr>
+                  <td class="dim small nowrap">{{ a.created_at|dt }}</td>
+                  <td class="mono small">{{ a.action }}</td>
+                  <td class="small">{{ a.target or "-" }}</td>
+                  <td class="dim small">{{ a.actor }}</td>
+                  <td><span class="badge {{ 'on' if a.status == 'ok' else 'err' }}">{{ a.status }}</span></td>
+                  <td class="small dim">{{ a.detail }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="6" class="empty">Nothing recorded yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  function badge(state) {
+    var cls = state === "success" ? "on" : (state === "error" ? "err" : "info");
+    return "<span class='badge " + cls + "'>" + state + "</span>";
+  }
+  function timeText(v) {
+    if (!v) return "-";
+    var d = new Date(v);
+    return isNaN(d.getTime()) ? "-" : d.toLocaleString();
+  }
+
+  ESXi.poll("/api/tasks", 20000, function (data) {
+    var rows = (data.tasks || []).map(function (t) {
+      return "<tr><td>" + (t.name || t.description || "") + "</td>" +
+             "<td class='dim'>" + (t.entity || "-") + "</td>" +
+             "<td class='dim small'>" + t.user + "</td>" +
+             "<td>" + badge(t.state) + (t.error ? "<div class='small' style='color:var(--critical)'>" + t.error + "</div>" : "") + "</td>" +
+             "<td class='num'>" + t.progress + "%</td>" +
+             "<td class='dim small nowrap'>" + timeText(t.started) + "</td>" +
+             "<td class='dim small nowrap'>" + timeText(t.completed) + "</td></tr>";
+    }).join("");
+    document.getElementById("task-rows").innerHTML =
+      rows || "<tr><td colspan='7' class='empty'>No recent tasks.</td></tr>";
+  });
+})();
+</script>
+{% endblock %}

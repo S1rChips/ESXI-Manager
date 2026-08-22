@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ESXi Manager{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%234f9cf9'/><text x='16' y='23' font-size='19' font-family='sans-serif' font-weight='bold' fill='white' text-anchor='middle'>E</text></svg>">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <h1><span class="dot"></span>ESXi Manager</h1>
+      {% if session_info %}
+        <div class="host">{{ session_info.address }}:{{ session_info.port }}</div>
+      {% endif %}
+    </div>
+
+    <nav class="nav">
+      <div class="nav-group">Overview</div>
+      <a href="/" class="{{ 'active' if active == 'dashboard' }}"><span class="ico">&#9632;</span> Dashboard</a>
+      <a href="/host" class="{{ 'active' if active == 'host' }}"><span class="ico">&#9881;</span> Host</a>
+
+      <div class="nav-group">Compute</div>
+      <a href="/vms" class="{{ 'active' if active == 'vms' }}"><span class="ico">&#9635;</span> Virtual machines</a>
+      <a href="/deploy" class="{{ 'active' if active == 'deploy' }}"><span class="ico">&#9889;</span> Quick deploy</a>
+      <a href="/images" class="{{ 'active' if active == 'images' }}"><span class="ico">&#9729;</span> OS images</a>
+
+      <div class="nav-group">Networking</div>
+      <a href="/network" class="{{ 'active' if active == 'network' }}"><span class="ico">&#8644;</span> Switches &amp; ports</a>
+      <a href="/network/traffic" class="{{ 'active' if active == 'traffic' }}"><span class="ico">&#9651;</span> Traffic &amp; shaping</a>
+      <a href="/network/addresses" class="{{ 'active' if active == 'addresses' }}"><span class="ico">&#9737;</span> IP addresses</a>
+
+      <div class="nav-group">Storage</div>
+      <a href="/storage" class="{{ 'active' if active == 'storage' }}"><span class="ico">&#9707;</span> Datastores</a>
+
+      <div class="nav-group">Activity</div>
+      <a href="/tasks" class="{{ 'active' if active == 'tasks' }}"><span class="ico">&#9776;</span> Tasks &amp; events</a>
+    </nav>
+
+    <div class="sidebar-foot">
+      {% if session_info %}
+        <div class="user">{{ session_info.username }}</div>
+        <a href="/logout" class="small">Disconnect</a>
+      {% else %}
+        <a href="/login" class="small">Connect to a host</a>
+      {% endif %}
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h2>{% block heading %}{% endblock %}</h2>
+        <div class="sub">{% block subheading %}{% endblock %}</div>
+      </div>
+      <div class="topbar-actions">{% block actions %}{% endblock %}</div>
+    </header>
+
+    <div class="content">
+      {% if flashes %}
+        <div class="flashes">
+          {% for f in flashes %}
+            <div class="flash {{ f.category }}">{{ f.message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</div>
+
+<script src="/static/js/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

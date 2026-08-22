@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}Host - ESXi Manager{% endblock %}
+{% block heading %}{{ summary.name }}{% endblock %}
+{% block subheading %}{{ summary.vendor }} {{ summary.model }} &middot; {{ summary.product }}{% endblock %}
+
+{% block content %}
+
+<div data-tabs-scope>
+  <div class="tabs" data-tabs>
+    <button data-tab="system" class="active">System</button>
+    <button data-tab="services">Services</button>
+    <button data-tab="firewall">Firewall</button>
+    <button data-tab="time">Time &amp; NTP</button>
+    <button data-tab="power">Power &amp; maintenance</button>
+  </div>
+
+  <div data-panel="system" class="tab-panel active">
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="card-head"><h3>Hypervisor</h3></div>
+        <div class="card-body">
+          <dl class="kv">
+            <dt>Product</dt><dd>{{ summary.product }}</dd>
+            <dt>Version / build</dt><dd>{{ summary.version }} &middot; {{ summary.build }}</dd>
+            <dt>Management address</dt><dd class="mono">{{ summary.address }}</dd>
+            <dt>Signed in as</dt><dd class="mono">{{ summary.username }}</dd>
+            <dt>Uptime</dt><dd>{{ summary.uptime }}</dd>
+            <dt>Booted</dt><dd>{{ summary.boot_time|dt }}</dd>
+            <dt>Connection</dt><dd><span class="badge {{ 'on' if summary.connection_state == 'connected' else 'err' }}">{{ summary.connection_state }}</span></dd>
+            <dt>Maintenance mode</dt>
+            <dd><span class="badge {{ 'susp' if summary.in_maintenance else 'off' }}">{{ "enabled" if summary.in_maintenance else "disabled" }}</span></dd>
+          </dl>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Hardware</h3></div>
+        <div class="card-body">
+          <dl class="kv">
+            <dt>Vendor / model</dt><dd>{{ summary.vendor }} {{ summary.model }}</dd>
+            <dt>Processor</dt><dd>{{ summary.cpu_model }}</dd>
+            <dt>Sockets</dt><dd>{{ summary.cpu_packages }}</dd>
+            <dt>Cores / threads</dt><dd>{{ summary.cpu_cores }} / {{ summary.cpu_threads }}</dd>
+            <dt>Clock</dt><dd>{{ summary.cpu_mhz }} MHz per core</dd>
+            <dt>Memory</dt><dd>{{ summary.mem_total|bytes }}</dd>
+            <dt>Network adapters</dt><dd>{{ summary.nics }}</dd>
+            <dt>Storage adapters</dt><dd>{{ summary.hbas }}</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------ services -->
+  <div data-panel="services" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h3>Services</h3><span class="hint">SSH, shell, syslog and friends</span></div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Service</th><th>Key</th><th>State</th><th>Startup policy</th><th class="actions">Actions</th></tr></thead>
+            <tbody>
+              {% for svc in services %}
+                <tr>
+                  <td><strong>{{ svc.label }}</strong>{% if svc.required %} <span class="badge off">required</span>{% endif %}</td>
+                  <td class="mono small dim">{{ svc.key }}</td>
+                  <td><span class="badge {{ 'on' if svc.running else 'off' }}">{{ "running" if svc.running else "stopped" }}</span></td>
+                  <td>
+                    <form method="post" action="/host/service" class="btn-row">
+                      <input type="hidden" name="key" value="{{ svc.key }}">
+                      <select name="action" style="width:auto">
+                        <option value="on" {{ 'selected' if svc.policy == 'on' }}>Start and stop with host</option>
+                        <option value="automatic" {{ 'selected' if svc.policy == 'automatic' }}>Start automatically if ports open</option>
+                        <option value="off" {{ 'selected' if svc.policy == 'off' }}>Start and stop manually</option>
+                      </select>
+                      <button class="btn sm">Set</button>
+                    </form>
+                  </td>
+                  <td class="actions">
+                    <div class="btn-row" style="justify-content:flex-end">
+                      {% if svc.running %}
+                        <form method="post" action="/host/service">
+                          <input type="hidden" name="key" value="{{ svc.key }}"><input type="hidden" name="action" value="restart">
+                          <button class="btn sm">Restart</button>
+                        </form>
+                        <form method="post" action="/host/service" data-confirm="Stop {{ svc.label }}?">
+                          <input type="hidden" name="key" value="{{ svc.key }}"><input type="hidden" name="action" value="stop">
+                          <button class="btn sm danger">Stop</button>
+                        </form>
+                      {% else %}
+                        <form method="post" action="/host/service">
+                          <input type="hidden" name="key" value="{{ svc.key }}"><input type="hidden" name="action" value="start">
+                          <button class="btn sm primary">Start</button>
+                        </form>
+                      {% endif %}
+                    </div>
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">No services reported.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------ firewall -->
+  <div data-panel="firewall" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h3>Firewall rulesets</h3>
+        <input type="search" placeholder="Filter&hellip;" data-filter="#fw-table" style="width:170px">
+      </div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table id="fw-table">
+            <thead><tr><th>Ruleset</th><th>Ports</th><th>Allowed sources</th><th>State</th><th class="actions">Actions</th></tr></thead>
+            <tbody>
+              {% for rule in firewall %}
+                <tr>
+                  <td><strong>{{ rule.label }}</strong><div class="faint small mono">{{ rule.key }}</div></td>
+                  <td class="small dim">
+                    {% for p in rule.ports %}
+                      <div>{{ p.protocol|upper }} {{ p.port }}{% if p.end_port and p.end_port != p.port %}-{{ p.end_port }}{% endif %} <span class="faint">{{ p.direction }}</span></div>
+                    {% else %}-{% endfor %}
+                  </td>
+                  <td class="small dim">
+                    {% if rule.all_ip %}<span class="badge susp">any address</span>
+                    {% else %}
+                      {% for ip in rule.ip_list %}<div class="mono">{{ ip }}</div>{% endfor %}
+                      {% for net in rule.networks %}<div class="mono">{{ net }}</div>{% endfor %}
+                    {% endif %}
+                  </td>
+                  <td><span class="badge {{ 'on' if rule.enabled else 'off' }}">{{ "enabled" if rule.enabled else "disabled" }}</span></td>
+                  <td class="actions">
+                    {% if not rule.required %}
+                      <form method="post" action="/host/firewall">
+                        <input type="hidden" name="key" value="{{ rule.key }}">
+                        {% if rule.enabled %}
+                          <button class="btn sm danger">Disable</button>
+                        {% else %}
+                          <input type="hidden" name="enabled" value="1">
+                          <button class="btn sm primary">Enable</button>
+                        {% endif %}
+                      </form>
+                    {% else %}
+                      <span class="faint small">required</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">No firewall rulesets reported.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------------------------------------------------------------- time -->
+  <div data-panel="time" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h3>Time configuration</h3></div>
+      <div class="card-body">
+        <dl class="kv" style="margin-bottom:18px">
+          <dt>Host time</dt><dd class="mono">{{ time_config.current_time|dt }}</dd>
+          <dt>Time zone</dt><dd>{{ time_config.timezone or "-" }}</dd>
+          <dt>Current NTP servers</dt>
+          <dd>{% for s in time_config.servers %}<div class="mono">{{ s }}</div>{% else %}<span class="dim">None configured</span>{% endfor %}</dd>
+        </dl>
+
+        <form method="post" action="/host/ntp">
+          <div class="field">
+            <label for="ntp">NTP servers &mdash; one per line</label>
+            <textarea id="ntp" name="servers" rows="4" placeholder="pool.ntp.org">{{ time_config.servers|join("\n") }}</textarea>
+            <div class="help">Save an empty box to remove every NTP server. Start the <span class="mono">ntpd</span> service on the Services tab for this to take effect.</div>
+          </div>
+          <button class="btn primary">Save NTP settings</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- --------------------------------------------------------------- power -->
+  <div data-panel="power" class="tab-panel">
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="card-head"><h3>Maintenance mode</h3></div>
+        <div class="card-body">
+          <p class="small dim" style="margin-top:0">
+            In maintenance mode the host runs no virtual machines. Power them off first, or the
+            request will not complete.
+          </p>
+          <form method="post" action="/host/maintenance">
+            {% if summary.in_maintenance %}
+              <button class="btn primary">Exit maintenance mode</button>
+            {% else %}
+              <input type="hidden" name="enable" value="1">
+              <button class="btn">Enter maintenance mode</button>
+            {% endif %}
+          </form>
+        </div>
+      </div>
+
+      <div class="card" style="border-color: rgba(242,104,95,0.35)">
+        <div class="card-head"><h3>Reboot or shut down</h3></div>
+        <div class="card-body">
+          <p class="small dim" style="margin-top:0">
+            This disconnects every VM and this console. {{ summary.vm_powered_on }} virtual machine(s)
+            are currently running.
+          </p>
+          <form method="post" action="/host/power">
+            <div class="field">
+              <label for="power-action">Action</label>
+              <select id="power-action" name="action">
+                <option value="reboot">Reboot the host</option>
+                <option value="shutdown">Shut down the host</option>
+              </select>
+            </div>
+            <div class="check">
+              <input type="checkbox" id="power-force" name="force" value="1">
+              <div>
+                <label for="power-force">Force, even if VMs are still running</label>
+                <div class="help">Without this the host refuses while VMs are powered on.</div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="power-confirm">Type <span class="mono">yes</span> to confirm</label>
+              <input type="text" id="power-confirm" name="confirm" placeholder="yes" autocomplete="off">
+            </div>
+            <button class="btn danger">Execute</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

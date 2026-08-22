@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}OS images - ESXi Manager{% endblock %}
+{% block heading %}OS images{% endblock %}
+{% block subheading %}Download once, then deploy servers from them in seconds{% endblock %}
+
+{% block actions %}<a href="/deploy" class="btn primary">Quick deploy</a>{% endblock %}
+
+{% block content %}
+
+<div id="jobs-card" class="card" style="{{ '' if jobs else 'display:none' }}">
+  <div class="card-head"><h3>Import progress</h3><span class="hint">updates automatically</span></div>
+  <div class="card-body" id="jobs-body"></div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h3>Catalog</h3>
+    <span class="hint">official upstream cloud images</span>
+  </div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Image</th><th>Format</th><th class="num">Size</th>
+            <th>Deploy speed</th><th>Status</th><th class="actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for img in images %}
+            <tr>
+              <td>
+                <strong>{{ img.name }}</strong>
+                <div class="faint small">default user <span class="mono">{{ img.default_user }}</span></div>
+              </td>
+              <td><span class="badge off">{{ img.fmt }}</span></td>
+              <td class="num">{{ img.size_hint|bytes }}</td>
+              <td>
+                {% if img.fast %}
+                  <span class="badge on">seconds</span>
+                {% else %}
+                  <span class="badge susp">manual install</span>
+                {% endif %}
+              </td>
+              <td class="small">
+                {% if img.imported %}<span class="badge on">on datastore</span>
+                {% elif img.downloaded %}<span class="badge info">downloaded ({{ img.cached_size|bytes }})</span>
+                {% elif img.manual %}<span class="badge off">supply your own</span>
+                {% else %}<span class="badge off">not fetched</span>{% endif %}
+              </td>
+              <td class="actions">
+                {% if img.manual %}
+                  <span class="faint small">see note below</span>
+                {% else %}
+                  <div class="btn-row" style="justify-content:flex-end">
+                    <form method="post" action="/images/{{ img.id }}/import" class="btn-row">
+                      <select name="datastore" style="width:auto" required>
+                        {% for ds in datastores if ds.accessible %}
+                          <option value="{{ ds.name }}">{{ ds.name }}</option>
+                        {% endfor %}
+                      </select>
+                      <button class="btn sm primary">{{ "Re-import" if img.imported else "Import" }}</button>
+                    </form>
+                    {% if img.imported %}
+                      <form method="post" action="/images/{{ img.id }}/delete"
+                            data-confirm="Delete {{ img.name }} from the datastore? VMs already deployed keep working.">
+                        <button class="btn sm danger">Remove</button>
+                      </form>
+                    {% endif %}
+                    {% if img.downloaded %}
+                      <form method="post" action="/images/{{ img.id }}/clear-cache">
+                        <button class="btn sm ghost">Clear cache</button>
+                      </form>
+                    {% endif %}
+                  </div>
+                {% endif %}
+              </td>
+            </tr>
+            <tr>
+              <td colspan="6" class="small dim" style="padding-top:0; border-top:none">{{ img.notes }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <div class="card-head"><h3>Why Linux is fast and Windows is not</h3></div>
+    <div class="card-body">
+      <p class="small" style="margin-top:0">
+        Ubuntu and Debian publish <strong>cloud images</strong> &mdash; disks with the OS
+        already installed. Deploying one copies the disk and boots it, so there is no
+        installer to sit through. The guest picks up its hostname, user, password and IP
+        from cloud-init on first boot.
+      </p>
+      <p class="small">
+        Microsoft publishes no equivalent for Windows Server, and the evaluation ISO sits
+        behind a sign-up form that cannot be scripted. A Windows install from ISO takes
+        roughly 20&ndash;40 minutes no matter what drives it.
+      </p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h3>Getting fast Windows deployments</h3></div>
+    <div class="card-body">
+      <p class="small" style="margin-top:0">Do the slow part once, then clone it:</p>
+      <ol class="small" style="padding-left:20px; margin:0">
+        <li>Download the Windows Server 2019 evaluation ISO from Microsoft yourself.</li>
+        <li>Upload it to a datastore &mdash; the
+            <a href="/storage">file browser</a> shows where.</li>
+        <li>Create a VM with that ISO attached and install Windows normally.</li>
+        <li>Inside the guest, run
+            <span class="mono">sysprep /generalize /oobe /shutdown</span>.</li>
+        <li>Keep that VM as your template. Cloning it produces a new Windows
+            server in seconds instead of half an hour.</li>
+      </ol>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var card = document.getElementById("jobs-card");
+  var body = document.getElementById("jobs-body");
+  var sawActive = false;
+
+  ESXi.poll("/api/jobs?kind=image", 2000, function (data) {
+    var jobs = data.jobs || [];
+    if (!jobs.length) { card.style.display = "none"; return; }
+    card.style.display = "";
+
+    body.innerHTML = jobs.map(function (j) {
+      var cls = j.status === "error" ? "critical" : (j.status === "success" ? "ok" : "");
+      return "<div style='margin-bottom:16px'>" +
+        "<div style='display:flex;justify-content:space-between;gap:12px'>" +
+          "<strong>" + j.title + "</strong>" +
+          "<span class='small dim'>" + j.status + " · " + j.elapsed + "s</span>" +
+        "</div>" +
+        "<div class='meter " + cls + "' style='height:8px'><span style='width:" + j.percent + "%'></span></div>" +
+        "<div class='small dim'>" + (j.step || "") + (j.detail ? " — " + j.detail : "") + "</div>" +
+      "</div>";
+    }).join("");
+
+    var active = jobs.some(function (j) { return j.status === "running" || j.status === "queued"; });
+    // Reload once the last import finishes so the table shows the new state.
+    if (sawActive && !active) { location.reload(); }
+    sawActive = active;
+  });
+})();
+</script>
+{% endblock %}

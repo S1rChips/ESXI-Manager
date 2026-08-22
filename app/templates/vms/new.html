@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Create virtual machine - ESXi Manager{% endblock %}
+{% block heading %}Create a virtual machine{% endblock %}
+{% block subheading %}The host builds the VM directly &mdash; no vCenter required.{% endblock %}
+
+{% block actions %}<a href="/vms" class="btn ghost">Cancel</a>{% endblock %}
+
+{% block content %}
+<form method="post" action="/vms/new">
+  <div class="grid cols-2">
+
+    <div class="card">
+      <div class="card-head"><h3>Identity</h3></div>
+      <div class="card-body">
+        <div class="field">
+          <label for="name">Name</label>
+          <input type="text" id="name" name="name" required autofocus placeholder="web-01">
+          <div class="help">Also used as the folder name on the datastore.</div>
+        </div>
+
+        <div class="field">
+          <label for="guest_id">Guest operating system</label>
+          <select id="guest_id" name="guest_id">
+            {% for value, label in guest_ids %}
+              <option value="{{ value }}" {{ 'selected' if value == 'ubuntu64Guest' }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <div class="help">Sets the defaults ESXi uses for timers, drivers and hardware.</div>
+        </div>
+
+        <div class="field">
+          <label for="firmware">Firmware</label>
+          <select id="firmware" name="firmware">
+            <option value="bios">BIOS</option>
+            <option value="efi">UEFI (EFI)</option>
+          </select>
+          <div class="help">Modern Linux and Windows 11 expect UEFI.</div>
+        </div>
+
+        <div class="field">
+          <label for="annotation">Notes <span class="faint">(optional)</span></label>
+          <textarea id="annotation" name="annotation" placeholder="Purpose, owner, ticket reference&hellip;"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Compute</h3></div>
+      <div class="card-body">
+        <div class="field-row">
+          <div class="field">
+            <label for="cpu">vCPUs</label>
+            <input type="number" id="cpu" name="cpu" value="2" min="1" max="128" required>
+          </div>
+          <div class="field">
+            <label for="cores_per_socket">Cores per socket</label>
+            <input type="number" id="cores_per_socket" name="cores_per_socket" value="1" min="1" max="128">
+            <div class="help">vCPUs must divide evenly by this.</div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="memory_mb">Memory (MB)</label>
+          <input type="number" id="memory_mb" name="memory_mb" value="2048" min="4" step="4" required>
+          <div class="help">2048 MB = 2 GB.</div>
+        </div>
+
+        <div class="field">
+          <label for="scsi_type">SCSI controller</label>
+          <select id="scsi_type" name="scsi_type">
+            {% for t in scsi_types %}
+              <option value="{{ t }}" {{ 'selected' if t == 'paravirtual' }}>{{ t }}</option>
+            {% endfor %}
+          </select>
+          <div class="help">Paravirtual is fastest but needs drivers; LSI Logic SAS is the safe default for older guests.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Storage</h3></div>
+      <div class="card-body">
+        <div class="field">
+          <label for="datastore">Datastore</label>
+          <select id="datastore" name="datastore" required>
+            {% for ds in datastores %}
+              {% if ds.accessible %}
+                <option value="{{ ds.name }}">{{ ds.name }} &mdash; {{ ds.free|bytes }} free of {{ ds.capacity|bytes }}</option>
+              {% endif %}
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="disk_gb">Disk size (GB)</label>
+          <input type="number" id="disk_gb" name="disk_gb" value="32" min="1" required>
+        </div>
+
+        <div class="field">
+          <label for="provisioning">Provisioning</label>
+          <select id="provisioning" name="provisioning">
+            <option value="thin">Thin &mdash; grows as data is written</option>
+            <option value="thick">Thick &mdash; reserves the full size now</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="iso_path">Installation ISO <span class="faint">(optional)</span></label>
+          <select id="iso_path" name="iso_path">
+            <option value="">No CD/DVD media</option>
+            {% for iso in isos %}
+              <option value="{{ iso.path }}">[{{ iso.datastore }}] {{ iso.name }} ({{ iso.size|bytes }})</option>
+            {% endfor %}
+          </select>
+          <div class="help">
+            {% if not isos %}No ISO files were found on the datastores. Upload one, then it appears here.
+            {% else %}Mounted and connected at boot so the guest can install.{% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Networking</h3></div>
+      <div class="card-body">
+        <div class="field">
+          <label for="network">Port group</label>
+          <select id="network" name="network">
+            <option value="">No network adapter</option>
+            {% for pg in portgroups %}
+              <option value="{{ pg.name }}" {{ 'selected' if pg.name == 'VM Network' }}>
+                {{ pg.name }} &mdash; {{ pg.vswitch }}, VLAN {{ pg.vlan_label }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="nic_type">Adapter type</label>
+          <select id="nic_type" name="nic_type">
+            {% for t in nic_types %}
+              <option value="{{ t }}" {{ 'selected' if t == 'vmxnet3' }}>{{ t }}</option>
+            {% endfor %}
+          </select>
+          <div class="help">VMXNET3 needs VMware Tools; use E1000E if the installer has no drivers.</div>
+        </div>
+
+        <div class="check">
+          <input type="checkbox" id="power_on" name="power_on" value="1">
+          <div>
+            <label for="power_on">Power on after creation</label>
+            <div class="help">Boots straight into the ISO if you selected one.</div>
+          </div>
+        </div>
+
+        <div class="btn-row mt">
+          <button type="submit" class="btn primary">Create virtual machine</button>
+          <a href="/vms" class="btn ghost">Cancel</a>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</form>
+{% endblock %}

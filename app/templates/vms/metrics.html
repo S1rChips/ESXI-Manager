@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}{{ vm.name }} performance - ESXi Manager{% endblock %}
+{% block heading %}{{ vm.name }} &mdash; performance{% endblock %}
+{% block subheading %}Real-time counters, refreshed every 20 seconds{% endblock %}
+
+{% block actions %}<a href="/vms/{{ vm.moid }}" class="btn ghost">Back to the VM</a>{% endblock %}
+
+{% block content %}
+
+{% if metrics.note %}
+  <div class="flash info" style="margin-bottom:18px">{{ metrics.note }}</div>
+{% endif %}
+
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat"><div class="label">Network in</div><div class="value" style="font-size:20px" id="s-rx">-</div><div class="meta">current receive rate</div></div>
+  <div class="stat"><div class="label">Network out</div><div class="value" style="font-size:20px" id="s-tx">-</div><div class="meta">current transmit rate</div></div>
+  <div class="stat"><div class="label">CPU</div><div class="value" style="font-size:20px" id="s-cpu">-</div><div class="meta">{{ vm.cpu }} vCPU allocated</div></div>
+  <div class="stat"><div class="label">Memory</div><div class="value" style="font-size:20px" id="s-mem">-</div><div class="meta">of {{ (vm.memory_mb * 1024 * 1024)|bytes }}</div></div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <div class="card-head"><h3>Network throughput</h3><span class="hint">bits per second</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="chart-net"></canvas></div>
+      <div class="chart-legend">
+        <span class="item"><span class="swatch" style="background:#a67cf0"></span> Received</span>
+        <span class="item"><span class="swatch" style="background:#f2b544"></span> Transmitted</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h3>Packets</h3><span class="hint">per sample interval</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="chart-pkt"></canvas></div>
+      <div class="chart-legend">
+        <span class="item"><span class="swatch" style="background:#4f9cf9"></span> Rx</span>
+        <span class="item"><span class="swatch" style="background:#3ecf8e"></span> Tx</span>
+        <span class="item"><span class="swatch" style="background:#f2685f"></span> Dropped</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h3>CPU and memory</h3><span class="hint">percent</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="chart-cpu"></canvas></div>
+      <div class="chart-legend">
+        <span class="item"><span class="swatch" style="background:#4f9cf9"></span> CPU %</span>
+        <span class="item"><span class="swatch" style="background:#3ecf8e"></span> Memory %</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h3>Disk throughput</h3><span class="hint">bytes per second</span></div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="chart-disk"></canvas></div>
+      <div class="chart-legend">
+        <span class="item"><span class="swatch" style="background:#5ad2e0"></span> Read</span>
+        <span class="item"><span class="swatch" style="background:#f2b544"></span> Write</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h3>Counter detail</h3><span class="hint">latest / average / peak over the window</span></div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table><thead><tr><th>Counter</th><th class="num">Latest</th><th class="num">Average</th><th class="num">Peak</th></tr></thead>
+        <tbody id="counter-rows">
+          <tr><td colspan="4" class="empty">Loading counters&hellip;</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var pct = function (v) { return Math.round(v) + "%"; };
+  var netChart  = new ESXi.LineChart(document.getElementById("chart-net"),  { format: ESXi.formatRate });
+  var pktChart  = new ESXi.LineChart(document.getElementById("chart-pkt"));
+  var cpuChart  = new ESXi.LineChart(document.getElementById("chart-cpu"),  { format: pct });
+  var diskChart = new ESXi.LineChart(document.getElementById("chart-disk"), { format: ESXi.formatRate });
+
+  ESXi.poll("/api/vms/{{ vm.moid }}/metrics?samples=40", 20000, function (data) {
+    var s = data.series || {};
+    var vals = function (k) { return (s[k] || {}).values || []; };
+    var last = function (k) { return (s[k] || {}).latest || 0; };
+
+    netChart.setData(data.timestamps, [
+      { label: "Received",    values: vals("net.received.average"),    color: "#a67cf0" },
+      { label: "Transmitted", values: vals("net.transmitted.average"), color: "#f2b544" }
+    ]);
+
+    pktChart.setData(data.timestamps, [
+      { label: "Rx",      values: vals("net.packetsRx.summation"), color: "#4f9cf9" },
+      { label: "Tx",      values: vals("net.packetsTx.summation"), color: "#3ecf8e" },
+      { label: "Dropped", values: vals("net.droppedRx.summation"), color: "#f2685f" }
+    ]);
+
+    cpuChart.setData(data.timestamps, [
+      { label: "CPU %",    values: vals("cpu.usage.average").map(function (v) { return v / 100; }), color: "#4f9cf9" },
+      { label: "Memory %", values: vals("mem.usage.average").map(function (v) { return v / 100; }), color: "#3ecf8e" }
+    ]);
+
+    diskChart.setData(data.timestamps, [
+      { label: "Read",  values: vals("disk.read.average"),  color: "#5ad2e0" },
+      { label: "Write", values: vals("disk.write.average"), color: "#f2b544" }
+    ]);
+
+    document.getElementById("s-rx").textContent  = ESXi.formatRate(last("net.received.average"));
+    document.getElementById("s-tx").textContent  = ESXi.formatRate(last("net.transmitted.average"));
+    document.getElementById("s-cpu").textContent = pct(last("cpu.usage.average") / 100);
+    document.getElementById("s-mem").textContent = pct(last("mem.usage.average") / 100);
+
+    var rows = Object.keys(s).sort().map(function (key) {
+      var c = s[key];
+      return "<tr><td>" + c.label + " <span class='faint small mono'>" + key + "</span></td>" +
+             "<td class='num'>" + ESXi.formatNumber(c.latest) + "</td>" +
+             "<td class='num'>" + ESXi.formatNumber(c.average) + "</td>" +
+             "<td class='num'>" + ESXi.formatNumber(c.peak) + "</td></tr>";
+    }).join("");
+    document.getElementById("counter-rows").innerHTML =
+      rows || "<tr><td colspan='4' class='empty'>No counters are being collected for this VM.</td></tr>";
+  });
+})();
+</script>
+{% endblock %}

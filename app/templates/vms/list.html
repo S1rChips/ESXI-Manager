@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Virtual machines - ESXi Manager{% endblock %}
+{% block heading %}Virtual machines{% endblock %}
+{% block subheading %}{{ vms|length }} registered on this host{% endblock %}
+
+{% block actions %}
+  <input type="search" placeholder="Filter&hellip;" data-filter="#vm-table" style="width:190px">
+  <a href="/vms/new" class="btn primary">Create virtual machine</a>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table id="vm-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>State</th>
+            <th>Guest OS</th>
+            <th class="num">vCPU</th>
+            <th class="num">Memory</th>
+            <th class="num">Storage</th>
+            <th>IP address</th>
+            <th>Tools</th>
+            <th class="actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for vm in vms %}
+            {% set on = vm.power_state == 'poweredOn' %}
+            <tr>
+              <td>
+                <a href="/vms/{{ vm.moid }}"><strong>{{ vm.name }}</strong></a>
+                {% if vm.template %}<span class="badge info">template</span>{% endif %}
+                {% if vm.question %}<span class="badge susp">needs answer</span>{% endif %}
+              </td>
+              <td>
+                <span class="badge {{ 'on' if on else ('susp' if vm.power_state == 'suspended' else 'off') }}">
+                  {{ vm.power_label }}
+                </span>
+              </td>
+              <td class="dim small">{{ vm.guest_os or "-" }}</td>
+              <td class="num">{{ vm.cpu }}</td>
+              <td class="num">{{ (vm.memory_mb * 1024 * 1024)|bytes }}</td>
+              <td class="num">{{ vm.provisioned|bytes }}</td>
+              <td class="mono small">{{ vm.ip or "-" }}</td>
+              <td class="small dim">
+                {% if vm.tools_running == 'guestToolsRunning' %}<span class="badge on">running</span>
+                {% elif vm.tools_status %}<span class="badge off">{{ vm.tools_status|replace('guestTools','') }}</span>
+                {% else %}-{% endif %}
+              </td>
+              <td class="actions">
+                <div class="btn-row" style="justify-content:flex-end">
+                  {% if on %}
+                    <form method="post" action="/vms/{{ vm.moid }}/power">
+                      <input type="hidden" name="action" value="shutdown">
+                      <input type="hidden" name="next_url" value="/vms">
+                      <button class="btn sm" title="Shut down the guest OS">Shut down</button>
+                    </form>
+                    <form method="post" action="/vms/{{ vm.moid }}/power"
+                          data-confirm="Force power off {{ vm.name }}? The guest will not shut down cleanly.">
+                      <input type="hidden" name="action" value="off">
+                      <input type="hidden" name="next_url" value="/vms">
+                      <button class="btn sm danger" title="Cut the virtual power">Power off</button>
+                    </form>
+                  {% else %}
+                    <form method="post" action="/vms/{{ vm.moid }}/power">
+                      <input type="hidden" name="action" value="on">
+                      <input type="hidden" name="next_url" value="/vms">
+                      <button class="btn sm primary">Power on</button>
+                    </form>
+                  {% endif %}
+                  <a href="/vms/{{ vm.moid }}" class="btn sm ghost">Manage</a>
+                </div>
+              </td>
+            </tr>
+          {% else %}
+            <tr>
+              <td colspan="9" class="empty">
+                No virtual machines on this host yet.
+                <a href="/vms/new">Create the first one.</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

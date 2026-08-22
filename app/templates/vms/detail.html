@@ -1,0 +1,581 @@
+{% extends "base.html" %}
+{% set on = vm.power_state == 'poweredOn' %}
+{% block title %}{{ vm.name }} - ESXi Manager{% endblock %}
+{% block heading %}{{ vm.name }}{% endblock %}
+{% block subheading %}{{ vm.guest_os }} &middot; hardware version {{ vm.hardware_version }}{% endblock %}
+
+{% block actions %}
+  {% if on %}
+    <form method="post" action="/vms/{{ vm.moid }}/power">
+      <input type="hidden" name="action" value="shutdown">
+      <button class="btn">Shut down guest</button>
+    </form>
+    <form method="post" action="/vms/{{ vm.moid }}/power">
+      <input type="hidden" name="action" value="restart">
+      <button class="btn">Restart guest</button>
+    </form>
+    <form method="post" action="/vms/{{ vm.moid }}/power" data-confirm="Force power off {{ vm.name }}?">
+      <input type="hidden" name="action" value="off">
+      <button class="btn danger">Power off</button>
+    </form>
+  {% else %}
+    <form method="post" action="/vms/{{ vm.moid }}/power">
+      <input type="hidden" name="action" value="on">
+      <button class="btn primary">Power on</button>
+    </form>
+  {% endif %}
+  <a href="/vms/{{ vm.moid }}/metrics" class="btn ghost">Performance</a>
+  <a href="/vms" class="btn ghost">All VMs</a>
+{% endblock %}
+
+{% block content %}
+
+{% if vm.question %}
+  <div class="card" style="border-color: rgba(242,181,68,0.5)">
+    <div class="card-head"><h3>This virtual machine is waiting for an answer</h3></div>
+    <div class="card-body">
+      <p style="margin-top:0">{{ vm.question.text }}</p>
+      <form method="post" action="/vms/{{ vm.moid }}/answer" class="btn-row">
+        <input type="hidden" name="question_id" value="{{ vm.question.id }}">
+        {% for choice in vm.question.choices %}
+          <button class="btn" name="choice" value="{{ choice.key }}">{{ choice.label }}</button>
+        {% endfor %}
+      </form>
+    </div>
+  </div>
+{% endif %}
+
+<div class="grid cols-4" style="margin-bottom:18px">
+  <div class="stat">
+    <div class="label">Power state</div>
+    <div class="value" style="font-size:19px; margin-top:10px">
+      <span class="badge {{ 'on' if on else ('susp' if vm.power_state == 'suspended' else 'off') }}">{{ vm.power_label }}</span>
+    </div>
+    <div class="meta">{% if on %}Up {{ vm.uptime|duration }}{% else %}Not running{% endif %}</div>
+  </div>
+  <div class="stat">
+    <div class="label">CPU</div>
+    <div class="value">{{ vm.cpu }}<small> vCPU</small></div>
+    <div class="meta">{{ vm.cores_per_socket }} core(s)/socket &middot; {{ vm.cpu_usage_mhz }} MHz in use</div>
+  </div>
+  <div class="stat">
+    <div class="label">Memory</div>
+    <div class="value">{{ (vm.memory_mb * 1024 * 1024)|bytes }}</div>
+    <div class="meta">Guest active {{ (vm.mem_usage_mb * 1024 * 1024)|bytes }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">Storage committed</div>
+    <div class="value" style="font-size:20px">{{ vm.committed|bytes }}</div>
+    <div class="meta">{{ vm.uncommitted|bytes }} not yet allocated</div>
+  </div>
+</div>
+
+<div data-tabs-scope>
+  <div class="tabs" data-tabs>
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="hardware">Hardware</button>
+    <button data-tab="network">Network</button>
+    <button data-tab="snapshots">Snapshots ({{ vm.snapshots|length }})</button>
+    <button data-tab="settings">Settings</button>
+  </div>
+
+  <!-- ------------------------------------------------------------ overview -->
+  <div data-panel="overview" class="tab-panel active">
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="card-head"><h3>Guest</h3></div>
+        <div class="card-body">
+          <dl class="kv">
+            <dt>Host name</dt><dd>{{ vm.hostname or "-" }}</dd>
+            <dt>Primary IP</dt><dd class="mono">{{ vm.ip or "-" }}</dd>
+            <dt>VMware Tools</dt>
+            <dd>
+              {% if vm.tools_status %}<span class="badge {{ 'on' if 'Ok' in vm.tools_status else 'off' }}">{{ vm.tools_status }}</span>{% else %}-{% endif %}
+              {% if vm.tools_version %}<span class="dim small">build {{ vm.tools_version }}</span>{% endif %}
+            </dd>
+            <dt>Guest OS</dt><dd>{{ vm.guest_os }}</dd>
+            <dt>All addresses</dt>
+            <dd>
+              {% for addr in vm.ips %}
+                <div class="mono small">{{ addr.ip }}/{{ addr.prefix }} <span class="faint">on {{ addr.nic }}</span></div>
+              {% else %}<span class="dim">Reported only when VMware Tools is running.</span>{% endfor %}
+            </dd>
+          </dl>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Identity</h3></div>
+        <div class="card-body">
+          <dl class="kv">
+            <dt>Config file</dt><dd class="mono small">{{ vm.vmpath }}</dd>
+            <dt>UUID</dt><dd class="mono small">{{ vm.uuid }}</dd>
+            <dt>Instance UUID</dt><dd class="mono small">{{ vm.instance_uuid }}</dd>
+            <dt>Firmware</dt><dd>{{ vm.firmware }}</dd>
+            <dt>CPU hot-add</dt><dd>{{ "enabled" if vm.cpu_hotadd else "disabled" }}</dd>
+            <dt>Memory hot-add</dt><dd>{{ "enabled" if vm.mem_hotadd else "disabled" }}</dd>
+            <dt>Nested virtualisation</dt><dd>{{ "enabled" if vm.nested_hv else "disabled" }}</dd>
+          </dl>
+          {% if vm.annotation %}
+            <div class="mt"><div class="label small dim">Notes</div><div class="small">{{ vm.annotation }}</div></div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Power controls</h3><span class="hint">Guest actions need VMware Tools</span></div>
+      <div class="card-body">
+        <div class="btn-row">
+          {% for action, label, style in [
+              ('on', 'Power on', 'primary'), ('shutdown', 'Shut down guest', ''),
+              ('restart', 'Restart guest', ''), ('suspend', 'Suspend', ''),
+              ('reset', 'Reset (hard)', ''), ('off', 'Power off (hard)', 'danger')] %}
+            <form method="post" action="/vms/{{ vm.moid }}/power"
+                  {% if action in ('off', 'reset') %}data-confirm="{{ label }} on {{ vm.name }}? The guest will not shut down cleanly."{% endif %}>
+              <input type="hidden" name="action" value="{{ action }}">
+              <button class="btn {{ style }}">{{ label }}</button>
+            </form>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------ hardware -->
+  <div data-panel="hardware" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h3>Hard disks</h3>
+        <button class="btn sm primary" data-modal-open="modal-add-disk">Add disk</button>
+      </div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Device</th><th class="num">Size</th><th>Type</th><th>Datastore</th><th>File</th><th class="actions">Actions</th></tr></thead>
+            <tbody>
+              {% for disk in vm.disks %}
+                <tr>
+                  <td>{{ disk.label }}</td>
+                  <td class="num">{{ disk.capacity|bytes }}</td>
+                  <td><span class="badge {{ 'info' if disk.thin else 'off' }}">{{ "thin" if disk.thin else "thick" }}</span> <span class="dim small">{{ disk.mode }}</span></td>
+                  <td class="dim">{{ disk.datastore }}</td>
+                  <td class="mono small dim">{{ disk.file }}</td>
+                  <td class="actions">
+                    <div class="btn-row" style="justify-content:flex-end">
+                      <button class="btn sm" data-modal-open="modal-resize-disk"
+                              data-fill='{"device_key": {{ disk.key }}, "size_gb": {{ (disk.capacity_gb|round(0, "ceil"))|int }}}'>Expand</button>
+                      <form method="post" action="/vms/{{ vm.moid }}/disk/remove"
+                            data-confirm="Remove {{ disk.label }} and delete its VMDK? This cannot be undone.">
+                        <input type="hidden" name="device_key" value="{{ disk.key }}">
+                        <input type="hidden" name="delete_files" value="1">
+                        <button class="btn sm danger">Remove</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="6" class="empty">This VM has no virtual disks.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="card-head"><h3>CD / DVD drives</h3></div>
+        <div class="card-body tight">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Device</th><th>Media</th><th class="actions">Change</th></tr></thead>
+              <tbody>
+                {% for cd in vm.cdroms %}
+                  <tr>
+                    <td>{{ cd.label }} {% if cd.connected %}<span class="badge on">connected</span>{% endif %}</td>
+                    <td class="mono small dim">{{ cd.iso or "no media" }}</td>
+                    <td class="actions">
+                      <form method="post" action="/vms/{{ vm.moid }}/cdrom" class="btn-row" style="justify-content:flex-end">
+                        <input type="hidden" name="device_key" value="{{ cd.key }}">
+                        <select name="iso_path" style="width:auto; max-width:230px">
+                          <option value="">Eject / no media</option>
+                          {% for iso in isos %}
+                            <option value="{{ iso.path }}" {{ 'selected' if iso.path == cd.iso }}>[{{ iso.datastore }}] {{ iso.name }}</option>
+                          {% endfor %}
+                        </select>
+                        <button class="btn sm">Apply</button>
+                      </form>
+                    </td>
+                  </tr>
+                {% else %}
+                  <tr><td colspan="3" class="empty">No CD/DVD drive attached.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Controllers &amp; other devices</h3></div>
+        <div class="card-body tight">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Device</th><th>Type</th></tr></thead>
+              <tbody>
+                {% for c in vm.controllers %}
+                  <tr><td>{{ c.label }}</td><td class="dim">{{ c.type }}</td></tr>
+                {% endfor %}
+                {% for d in vm.other_devices %}
+                  <tr><td>{{ d.label }}</td><td class="dim">{{ d.type }}</td></tr>
+                {% endfor %}
+                {% if not vm.controllers and not vm.other_devices %}
+                  <tr><td colspan="2" class="empty">Nothing else attached.</td></tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------- network -->
+  <div data-panel="network" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h3>Network adapters</h3>
+        <button class="btn sm primary" data-modal-open="modal-add-nic">Add adapter</button>
+      </div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Device</th><th>Type</th><th>MAC address</th><th>Port group</th><th>Connected</th><th class="actions">Actions</th></tr></thead>
+            <tbody>
+              {% for nic in vm.nics %}
+                <tr>
+                  <td>{{ nic.label }}</td>
+                  <td class="dim">{{ nic.type }}</td>
+                  <td class="mono small">{{ nic.mac or "-" }}</td>
+                  <td>{{ nic.network }}</td>
+                  <td><span class="badge {{ 'on' if nic.connected else 'off' }}">{{ "yes" if nic.connected else "no" }}</span></td>
+                  <td class="actions">
+                    <form method="post" action="/vms/{{ vm.moid }}/nic/edit" class="btn-row" style="justify-content:flex-end">
+                      <input type="hidden" name="device_key" value="{{ nic.key }}">
+                      <select name="network" style="width:auto; max-width:180px">
+                        {% for pg in portgroups %}
+                          <option value="{{ pg.name }}" {{ 'selected' if pg.name == nic.network }}>{{ pg.name }}</option>
+                        {% endfor %}
+                      </select>
+                      <label class="check" style="margin:0">
+                        <input type="checkbox" name="connected" value="1" {{ 'checked' if nic.connected }}>
+                      </label>
+                      <button class="btn sm">Apply</button>
+                    </form>
+                    <form method="post" action="/vms/{{ vm.moid }}/nic/remove" style="margin-top:6px"
+                          data-confirm="Remove {{ nic.label }} from {{ vm.name }}?">
+                      <input type="hidden" name="device_key" value="{{ nic.key }}">
+                      <button class="btn sm danger">Remove adapter</button>
+                    </form>
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="6" class="empty">This VM has no network adapters.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>Bandwidth limits</h3><span class="hint">Shaping is set on the port group</span></div>
+      <div class="card-body">
+        <p class="small dim" style="margin-top:0">
+          ESXi caps bandwidth per port group, not per VM. The port groups this VM uses are shown below &mdash;
+          adjust their limits on the traffic page.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Port group</th><th>Shaping</th><th class="num">Average</th><th class="num">Peak</th><th class="num">Burst</th><th class="actions"></th></tr></thead>
+            <tbody>
+              {% set used = vm.nics|map(attribute='network')|list %}
+              {% for pg in portgroups if pg.name in used %}
+                <tr>
+                  <td>{{ pg.name }}</td>
+                  <td>
+                    {% if pg.shaping.enabled %}<span class="badge shaped">limited</span>
+                    {% elif pg.shaping.inherited %}<span class="badge off">inherited</span>
+                    {% else %}<span class="badge off">unlimited</span>{% endif %}
+                  </td>
+                  <td class="num">{{ ("%.2f Mbit/s"|format(pg.shaping.average_mbps)) if pg.shaping.enabled else "-" }}</td>
+                  <td class="num">{{ ("%.2f Mbit/s"|format(pg.shaping.peak_mbps)) if pg.shaping.enabled else "-" }}</td>
+                  <td class="num">{{ ("%.2f MB"|format(pg.shaping.burst_mb)) if pg.shaping.enabled else "-" }}</td>
+                  <td class="actions"><a href="/network/traffic" class="btn sm ghost">Adjust</a></td>
+                </tr>
+              {% else %}
+                <tr><td colspan="6" class="empty">No port groups in use.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ----------------------------------------------------------- snapshots -->
+  <div data-panel="snapshots" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h3>Snapshots</h3>
+        <div class="btn-row">
+          <button class="btn sm primary" data-modal-open="modal-snapshot">Take snapshot</button>
+          {% if vm.snapshots %}
+            <form method="post" action="/vms/{{ vm.moid }}/snapshot/delete-all"
+                  data-confirm="Consolidate and delete all snapshots of {{ vm.name }}?">
+              <button class="btn sm">Delete all</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-body tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Description</th><th>Created</th><th>State</th><th class="actions">Actions</th></tr></thead>
+            <tbody>
+              {% for snap in vm.snapshots %}
+                <tr>
+                  <td>
+                    <span style="padding-left: {{ snap.depth * 18 }}px">
+                      {{ snap.name }}
+                      {% if snap.is_current %}<span class="badge info">current</span>{% endif %}
+                    </span>
+                  </td>
+                  <td class="dim small">{{ snap.description or "-" }}</td>
+                  <td class="dim small nowrap">{{ snap.created|dt }}</td>
+                  <td class="dim small">{{ snap.state }}</td>
+                  <td class="actions">
+                    <div class="btn-row" style="justify-content:flex-end">
+                      <form method="post" action="/vms/{{ vm.moid }}/snapshot/revert"
+                            data-confirm="Revert {{ vm.name }} to '{{ snap.name }}'? Changes since then are lost.">
+                        <input type="hidden" name="snapshot_id" value="{{ snap.id }}">
+                        <button class="btn sm">Revert</button>
+                      </form>
+                      <form method="post" action="/vms/{{ vm.moid }}/snapshot/delete"
+                            data-confirm="Delete snapshot '{{ snap.name }}'?">
+                        <input type="hidden" name="snapshot_id" value="{{ snap.id }}">
+                        <button class="btn sm danger">Delete</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% else %}
+                <tr><td colspan="5" class="empty">No snapshots. Take one before risky changes.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------ settings -->
+  <div data-panel="settings" class="tab-panel">
+    <div class="grid cols-2">
+      <div class="card">
+        <div class="card-head"><h3>Edit configuration</h3></div>
+        <div class="card-body">
+          {% if on %}
+            <div class="flash warning small" style="margin-bottom:14px">
+              This VM is running. CPU and memory can only change if hot-add is enabled, and they can only grow.
+            </div>
+          {% endif %}
+          <form method="post" action="/vms/{{ vm.moid }}/edit">
+            <div class="field">
+              <label for="edit-name">Name</label>
+              <input type="text" id="edit-name" name="name" value="{{ vm.name }}">
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="edit-cpu">vCPUs</label>
+                <input type="number" id="edit-cpu" name="cpu" value="{{ vm.cpu }}" min="1" max="128">
+              </div>
+              <div class="field">
+                <label for="edit-cores">Cores per socket</label>
+                <input type="number" id="edit-cores" name="cores_per_socket" value="{{ vm.cores_per_socket }}" min="1">
+              </div>
+            </div>
+            <div class="field">
+              <label for="edit-mem">Memory (MB)</label>
+              <input type="number" id="edit-mem" name="memory_mb" value="{{ vm.memory_mb }}" min="4" step="4">
+            </div>
+            <div class="field">
+              <label for="edit-notes">Notes</label>
+              <textarea id="edit-notes" name="annotation">{{ vm.annotation }}</textarea>
+            </div>
+            <button class="btn primary">Save changes</button>
+          </form>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-head"><h3>Clone</h3></div>
+          <div class="card-body">
+            <p class="small dim" style="margin-top:0">The VM must be powered off to clone it on a standalone host.</p>
+            <form method="post" action="/vms/{{ vm.moid }}/clone">
+              <div class="field">
+                <label for="clone-name">New name</label>
+                <input type="text" id="clone-name" name="new_name" value="{{ vm.name }}-copy" required>
+              </div>
+              <div class="check">
+                <input type="checkbox" id="clone-power" name="power_on" value="1">
+                <label for="clone-power">Power on the clone when it is ready</label>
+              </div>
+              <button class="btn" {{ 'disabled' if on }}>Clone virtual machine</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="card" style="border-color: rgba(242,104,95,0.35)">
+          <div class="card-head"><h3>Danger zone</h3></div>
+          <div class="card-body">
+            <form method="post" action="/vms/{{ vm.moid }}/delete">
+              <div class="field">
+                <label for="del-mode">What should happen to the files?</label>
+                <select id="del-mode" name="mode">
+                  <option value="delete">Delete from disk &mdash; removes the VM and all its files</option>
+                  <option value="unregister">Remove from inventory &mdash; keeps the files on the datastore</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="del-confirm">Type <span class="mono">delete</span> to confirm</label>
+                <input type="text" id="del-confirm" name="confirm" placeholder="delete" autocomplete="off">
+              </div>
+              <button class="btn danger">Remove {{ vm.name }}</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- --------------------------------------------------------------- modals -->
+
+<div class="modal-backdrop" id="modal-add-disk">
+  <div class="modal">
+    <div class="card-head"><h3>Add a hard disk</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/vms/{{ vm.moid }}/disk/add">
+      <div class="modal-body">
+        <div class="field">
+          <label for="add-disk-size">Size (GB)</label>
+          <input type="number" id="add-disk-size" name="size_gb" value="20" min="1" required>
+        </div>
+        <div class="field">
+          <label for="add-disk-prov">Provisioning</label>
+          <select id="add-disk-prov" name="provisioning">
+            <option value="thin">Thin</option>
+            <option value="thick">Thick</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="add-disk-ds">Datastore</label>
+          <select id="add-disk-ds" name="datastore">
+            <option value="">Same as the VM</option>
+            {% for ds in datastores %}<option value="{{ ds.name }}">{{ ds.name }} &mdash; {{ ds.free|bytes }} free</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Add disk</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-resize-disk">
+  <div class="modal">
+    <div class="card-head"><h3>Expand disk</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/vms/{{ vm.moid }}/disk/resize">
+      <div class="modal-body">
+        <input type="hidden" name="device_key">
+        <div class="field">
+          <label for="resize-size">New size (GB)</label>
+          <input type="number" id="resize-size" name="size_gb" min="1" required>
+          <div class="help">Virtual disks can only grow. Extend the filesystem inside the guest afterwards.</div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Expand</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-add-nic">
+  <div class="modal">
+    <div class="card-head"><h3>Add a network adapter</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/vms/{{ vm.moid }}/nic/add">
+      <div class="modal-body">
+        <div class="field">
+          <label for="add-nic-net">Port group</label>
+          <select id="add-nic-net" name="network" required>
+            {% for pg in portgroups %}<option value="{{ pg.name }}">{{ pg.name }} &mdash; VLAN {{ pg.vlan_label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="add-nic-type">Adapter type</label>
+          <select id="add-nic-type" name="nic_type">
+            {% for t in nic_types %}<option value="{{ t }}" {{ 'selected' if t == 'vmxnet3' }}>{{ t }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Add adapter</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-snapshot">
+  <div class="modal">
+    <div class="card-head"><h3>Take a snapshot</h3><button class="btn sm ghost" data-modal-close>&times;</button></div>
+    <form method="post" action="/vms/{{ vm.moid }}/snapshot/create">
+      <div class="modal-body">
+        <div class="field">
+          <label for="snap-name">Name</label>
+          <input type="text" id="snap-name" name="name" value="Before change" required>
+        </div>
+        <div class="field">
+          <label for="snap-desc">Description</label>
+          <textarea id="snap-desc" name="description"></textarea>
+        </div>
+        <div class="check">
+          <input type="checkbox" id="snap-mem" name="memory" value="1">
+          <div>
+            <label for="snap-mem">Include the memory state</label>
+            <div class="help">Captures running RAM so the VM resumes exactly where it was. Slower and larger.</div>
+          </div>
+        </div>
+        <div class="check">
+          <input type="checkbox" id="snap-quiesce" name="quiesce" value="1">
+          <div>
+            <label for="snap-quiesce">Quiesce the guest filesystem</label>
+            <div class="help">Needs VMware Tools; produces a consistent on-disk state.</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-modal-close>Cancel</button>
+        <button class="btn primary">Take snapshot</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% endblock %}

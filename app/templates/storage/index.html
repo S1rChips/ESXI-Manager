@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Storage - ESXi Manager{% endblock %}
+{% block heading %}Storage{% endblock %}
+{% block subheading %}{{ datastores|length }} datastores &middot; {{ adapters|length }} storage adapters{% endblock %}
+
+{% block content %}
+
+<div class="grid cols-3" style="margin-bottom:18px">
+  {% for ds in datastores %}
+    <div class="stat">
+      <div class="label">{{ ds.type }}</div>
+      <div class="value" style="font-size:17px; margin-top:5px">
+        <a href="/storage/browse/{{ ds.name }}">{{ ds.name }}</a>
+      </div>
+      <div class="meter {{ ds.percent|pct_class }}"><span style="width: {{ ds.percent }}%"></span></div>
+      <div class="meta">{{ ds.free|bytes }} free of {{ ds.capacity|bytes }} &middot; {{ ds.percent }}% used</div>
+      <div class="meta faint">{{ ds.vm_count }} VMs{% if not ds.accessible %} &middot; <span class="badge err">inaccessible</span>{% endif %}</div>
+    </div>
+  {% else %}
+    <div class="card"><div class="empty">No datastores attached to this host.</div></div>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <div class="card-head"><h3>Datastore detail</h3></div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Name</th><th>Type</th><th class="num">Capacity</th><th class="num">Free</th><th class="num">Used</th><th>Detail</th><th class="actions"></th></tr>
+        </thead>
+        <tbody>
+          {% for ds in datastores %}
+            <tr>
+              <td><strong>{{ ds.name }}</strong></td>
+              <td class="dim">{{ ds.type }}</td>
+              <td class="num">{{ ds.capacity|bytes }}</td>
+              <td class="num">{{ ds.free|bytes }}</td>
+              <td class="num">{{ ds.used|bytes }} <span class="faint">({{ ds.percent }}%)</span></td>
+              <td class="small dim">
+                {% if ds.detail.version %}
+                  VMFS {{ ds.detail.version }}, {{ ds.detail.block_size_mb }} MB blocks
+                  {% if ds.detail.ssd %}<span class="badge info">SSD</span>{% endif %}
+                  {% if ds.detail.local %}<span class="badge off">local</span>{% endif %}
+                {% elif ds.detail.remote_host %}
+                  {{ ds.detail.nas_type }} &mdash; {{ ds.detail.remote_host }}:{{ ds.detail.remote_path }}
+                {% else %}-{% endif %}
+              </td>
+              <td class="actions"><a href="/storage/browse/{{ ds.name }}" class="btn sm">Browse</a></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="7" class="empty">No datastores.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head"><h3>Storage adapters</h3></div>
+  <div class="card-body tight">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Device</th><th>Type</th><th>Model</th><th>Driver</th><th>PCI</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for a in adapters %}
+            <tr>
+              <td><strong>{{ a.device }}</strong></td>
+              <td class="dim">{{ a.type }}</td>
+              <td class="small">{{ a.model }}</td>
+              <td class="dim small">{{ a.driver }}</td>
+              <td class="mono small dim">{{ a.pci }}</td>
+              <td><span class="badge {{ 'on' if a.status == 'online' else 'off' }}">{{ a.status }}</span></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6" class="empty">No storage adapters reported.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

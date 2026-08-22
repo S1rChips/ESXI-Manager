@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} - ESXi Manager{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block subheading %}The host rejected or could not complete the request.{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-body">
+    <p style="margin-top:0">{{ message }}</p>
+    <div class="btn-row mt">
+      <a href="/" class="btn primary">Back to the dashboard</a>
+      <a href="/logout" class="btn ghost">Reconnect to the host</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
